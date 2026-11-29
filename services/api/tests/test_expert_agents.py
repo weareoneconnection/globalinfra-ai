@@ -65,7 +65,8 @@ def test_expert_agent_is_selected_for_its_discipline(text, agent_id):
     team = rule_team(text, "Contract / Technical Interface", "MEDIUM", SPECIALISTS_BY_CASE_TYPE, DEFAULT_SPECIALISTS)
     assert agent_id in [m.agent_id for m in team]
     member = next(m for m in team if m.agent_id == agent_id)
-    assert member.source == "signal" and "触发词" in member.rationale["zh"]
+    # 3.0: a cited record (e.g. "NCR-2026-101") calls the agent as an entity, ahead of keywords
+    assert {"signal": "触发词", "entity": "实体"}[member.source] in member.rationale["zh"]
 
 
 def test_unrelated_case_does_not_pull_in_expert_agents():

@@ -111,6 +111,32 @@ def knowledge_search(ctx: ToolContext, card: AgentCard, extra_query: str = "") -
                       bi(f"Retrieved {len(hits)} source(s): {refs}.", f"检索到 {len(hits)} 条来源：{refs}。"), hits)
 
 
+def knowledge_research(ctx: ToolContext, card: AgentCard, entity_terms: str, seen: set[str]) -> ToolResult:
+    """Second search for an agent that abstained, with different terms.
+
+    The letter body is left out: the query is the agent's discipline terms,
+    its country variant, the entities the case cites and any answers from the
+    project team. Sources the first search already returned are skipped, so
+    the agent sees genuinely different material. The result is recorded as
+    ``knowledge.search`` so a model finding can cite it under the same
+    validation rules; without a model it is only a list of candidate sources.
+    """
+    query = " ".join(part for part in (
+        card.focus_terms, card.country_terms.get(ctx.country or "", ""), entity_terms, " ".join(ctx.answers),
+    ) if part)
+    ranked = ctx.knowledge_index().search(query, top_k=TOP_K_EVIDENCE + 12) if query else []
+    hits = [(score, doc) for score, doc in ranked
+            if score >= MIN_RELEVANCE and ctx.in_jurisdiction(doc) and doc.source_ref not in seen][:TOP_K_EVIDENCE]
+    output = {"hits": [
+        {"source_ref": doc.source_ref, "title": doc.title, "score": round(score, 4), "country": doc.country_code}
+        for score, doc in hits
+    ], "country_scope": ctx.country, "second_search": True, "query_terms": query[:300]}
+    refs = ", ".join(doc.source_ref for _, doc in hits) or "none"
+    return ToolResult("knowledge.search", bool(hits), output,
+                      bi(f"Second search with different terms retrieved {len(hits)} new source(s): {refs}.",
+                         f"换检索词二次检索到 {len(hits)} 条新来源：{refs}。"), hits)
+
+
 def case_precedents(ctx: ToolContext, card: AgentCard) -> ToolResult:
     case_type = _text(ctx.case.type)
     own = set(tokenize(ctx.base_query))

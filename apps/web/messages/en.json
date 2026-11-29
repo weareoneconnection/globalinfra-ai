@@ -115,14 +115,14 @@
     "teamBadge": "ACTIVE"
   },
   "Agents": {
-    "eyebrow": "Agent organization 2.0",
+    "eyebrow": "Agent organization 3.0",
     "title": "Agent organization",
     "subtitle": "For every case the team router staffs specialists from the case content; agents call real tools and return structured findings, the coordinator surfaces conflicts and gaps, and only a planned and verified case reaches human approval. Every agent is advisory only.",
     "available": "{count} specialist agents",
     "flow": [
       {
         "title": "Team router",
-        "text": "core members plus signal-based additions, with reasons"
+        "text": "core members plus cited entities and keywords, with reasons"
       },
       {
         "title": "Specialists",
@@ -130,7 +130,7 @@
       },
       {
         "title": "Coordinator",
-        "text": "surfaces conflicts and gaps, asks humans when needed"
+        "text": "shows both sides of a conflict; abstainers search again"
       },
       {
         "title": "Planner",
@@ -138,7 +138,7 @@
       },
       {
         "title": "Verifier",
-        "text": "checks every finding against its evidence"
+        "text": "three states: passed / partial / failed"
       },
       {
         "title": "Human approval",
@@ -154,8 +154,7 @@
     "colConsistency": "Evidence-backed",
     "colModelCalls": "Model calls",
     "colChecks": "Org checks",
-    "checksPassed": "passed",
-    "checksFailed": "failed",
+    "checks": {"PASSED": "passed", "PARTIAL": "partial", "FAILED": "failed"},
     "scoreKicker": "Performance",
     "scoreTitle": "Agent scorecards",
     "scoreNote": "Latest run per case",
@@ -166,6 +165,8 @@
     "colInput": "Needs input",
     "colLlm": "LLM-written",
     "colRejected": "Rejected cases",
+    "colHuman": "Human-confirmed",
+    "humanTitle": "{reviewed} reviewed, {corrected} corrected by a person",
     "practiceKicker": "Practice area",
     "agentsCount": "{count} agents",
     "advisory": "advisory",
@@ -931,13 +932,22 @@
     "docStatuses": {"CURRENT": "current", "SUPERSEDED": "superseded", "DRAFT": "draft"},
     "sourcesUncited": "Other retrieved sources ({count}, not cited in the answer)",
     "orgTeam": "Specialist team ({count})",
-    "orgSource": {"core": "core", "signal": "added by signal", "model": "suggested by LLM"},
+    "orgSource": {"core": "core", "entity": "cited entity", "signal": "keyword", "model": "suggested by LLM"},
     "orgStatus": {"SUPPORTED": "evidence-backed", "GAP": "evidence gap", "NEEDS_INPUT": "needs input"},
     "orgQuestions": "The agents need your input",
     "orgAnswerPlaceholder": "The case is re-analyzed after you answer",
     "orgAnswer": "Submit and re-analyze",
     "orgReanalyzing": "Re-analyzing…",
     "orgUnresolved": "Needs a human decision",
+    "orgConflictBasis": "Basis",
+    "orgConflictNone": "no confident source",
+    "orgPending": "Materials still needed",
+    "orgCandidates": "Second-search candidates (check by hand): {refs}",
+    "orgVerification": {"PASSED": "verified", "PARTIAL": "partly verified", "FAILED": "not verified"},
+    "orgConfirm": "Confirm",
+    "orgCorrect": "Correct",
+    "orgCorrectPlaceholder": "What is wrong?",
+    "orgReview": {"CONFIRMED": "confirmed by a person", "CORRECTED": "corrected by a person"},
     "approvalsNone": "Nothing is awaiting approval."
   },
   "Skills": {"eyebrow": "Lifecycle skill library", "title": "Skill library", "subtitle": "A skill is a reusable standard procedure: it calls agents in fixed steps, assembles a deliverable, and hands the decision to people.", "count": "{count} skills · v{version}", "steps": "Steps", "experts": "Specialists", "gates": "Human gates", "deliverable": "Deliverable", "boundary": "Boundary", "run": "Run in assistant", "example": "Example input", "roadmap": "Roadmap (planned)", "roadmapText": "Supplier qualification and lead time, specification comparison and workforce credential expiry need procurement and HR data first; once connected they follow the same structure as configurable enterprise SaaS units."},

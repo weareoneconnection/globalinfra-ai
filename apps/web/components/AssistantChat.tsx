@@ -1158,9 +1158,19 @@ type CaseDetail = {
 };
 type TeamMember = { agent_id: string; name: string; source: string; rationale: string };
 type PlanStep = { id: string; text: string; owner_role: string; due: string; source: string; evidence_refs: string[] };
-type AgentFinding = { agent_id: string; name: string; status: string; claim: string; method: string; tool_calls: { tool: string; ok: boolean; summary: string }[] };
+type AgentFinding = {
+  agent_id: string; name: string; status: string; claim: string; method: string; tool_calls: { tool: string; ok: boolean; summary: string }[];
+  review?: { verdict: 'CONFIRMED' | 'CORRECTED'; note: string } | null;
+};
 type AgentQuestion = { id: number; agent: string; question: string; status: string; answer: string | null };
-type AgentRunView = { team: TeamMember[]; findings: AgentFinding[]; plan: PlanStep[]; unresolved: { topic: string; agents: string[] }[]; questions: AgentQuestion[] };
+type ConflictSide = { agent_id: string; name: string; status: string; claim: string; evidence_refs: string[] };
+type PendingRow = { agent_id: string; name: string; items: string[]; candidate_sources: string[] };
+type AgentRunView = {
+  team: TeamMember[]; findings: AgentFinding[]; plan: PlanStep[]; questions: AgentQuestion[];
+  unresolved: { topic: string; agents: string[]; sides?: ConflictSide[] }[];
+  pending?: PendingRow[]; verification_status?: 'PASSED' | 'PARTIAL' | 'FAILED' | null;
+};
+const VERIFICATION_BADGE = { PASSED: 'ok', PARTIAL: 'medium', FAILED: 'high' } as const;
 type ApprovalRow = { id: number; case_id: string; title: string; approver_role: string; status: string; risk: string };
 
 function planSteps(summary: string): string[] {
@@ -1176,6 +1186,7 @@ function CaseReply({ caseId, summary, projects, planningAgent }: { caseId: strin
   const [approvals, setApprovals] = useState<ApprovalRow[]>([]);
   const [agentRun, setAgentRun] = useState<AgentRunView | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
@@ -1238,7 +1249,9 @@ function CaseReply({ caseId, summary, projects, planningAgent }: { caseId: strin
       {!detail && !error && <Thinking intent="help" />}
       {detail && <>
         {agentRun && <>
-          <div className="assistant-section-label">{t('orgTeam', { count: agentRun.team.length })}</div>
+          <div className="assistant-section-label">{t('orgTeam', { count: agentRun.team.length })}
+            {agentRun.verification_status && <span className={`badge ${VERIFICATION_BADGE[agentRun.verification_status]}`}>{t(`orgVerification.${agentRun.verification_status}`)}</span>}
+          </div>
           <div className="assistant-team">{agentRun.team.map(member => {
             const finding = agentRun.findings.find(f => f.agent_id === member.agent_id);
             return <div key={member.agent_id} className={`assistant-member ${finding?.status?.toLowerCase() ?? ''}`} title={member.rationale}>
@@ -1246,6 +1259,19 @@ function CaseReply({ caseId, summary, projects, planningAgent }: { caseId: strin
               <span className={`assistant-member-source ${member.source}`}>{t(`orgSource.${member.source}`)}</span>
               {finding && <span className="assistant-member-status">{t(`orgStatus.${finding.status}`)}</span>}
               <small>{member.rationale}</small>
+              {finding && (finding.review
+                ? <span className={`assistant-member-review ${finding.review.verdict.toLowerCase()}`} title={finding.review.note}>{t(`orgReview.${finding.review.verdict}`)}</span>
+                : corrections[member.agent_id] === undefined
+                  ? <span className="assistant-member-actions">
+                      <button disabled={!!busy} onClick={() => post(`r${member.agent_id}`, `/cases/${caseId}/findings/${member.agent_id}/review`, { verdict: 'CONFIRMED' })}>{t('orgConfirm')}</button>
+                      <button disabled={!!busy} onClick={() => setCorrections(prev => ({ ...prev, [member.agent_id]: '' }))}>{t('orgCorrect')}</button>
+                    </span>
+                  : <span className="assistant-member-actions">
+                      <input value={corrections[member.agent_id]} placeholder={t('orgCorrectPlaceholder')}
+                        onChange={event => setCorrections(prev => ({ ...prev, [member.agent_id]: event.target.value }))} />
+                      <button disabled={!!busy || !corrections[member.agent_id].trim()}
+                        onClick={() => post(`r${member.agent_id}`, `/cases/${caseId}/findings/${member.agent_id}/review`, { verdict: 'CORRECTED', note: corrections[member.agent_id] })}>{t('orgCorrect')}</button>
+                    </span>)}
             </div>;
           })}</div>
         </>}
@@ -1264,7 +1290,20 @@ function CaseReply({ caseId, summary, projects, planningAgent }: { caseId: strin
         </div>}
         {agentRun && agentRun.unresolved.length > 0 && <div className="assistant-unresolved">
           <div className="assistant-section-label">{t('orgUnresolved')}</div>
-          <ul>{agentRun.unresolved.map(issue => <li key={issue.topic}>{issue.topic}</li>)}</ul>
+          {agentRun.unresolved.map(issue => <div key={issue.topic} className="assistant-conflict">
+            <p>{issue.topic}</p>
+            {issue.sides?.length ? <div className="assistant-conflict-sides">{issue.sides.map(side => <div key={side.agent_id}>
+              <b>{side.name}</b><span className="assistant-member-status">{t(`orgStatus.${side.status}`)}</span>
+              <p>{side.claim}</p>
+              <small>{t('orgConflictBasis')}：{side.evidence_refs.length ? side.evidence_refs.join('、') : t('orgConflictNone')}</small>
+            </div>)}</div> : null}
+          </div>)}
+        </div>}
+        {agentRun?.pending && agentRun.pending.length > 0 && <div className="assistant-pending">
+          <div className="assistant-section-label">{t('orgPending')}</div>
+          <ul>{agentRun.pending.map(row => <li key={row.agent_id}><b>{row.name}：</b>{row.items.join('；')}
+            {row.candidate_sources.length > 0 && <small>{t('orgCandidates', { refs: row.candidate_sources.join('、') })}</small>}
+          </li>)}</ul>
         </div>}
         <div className="assistant-section-label">{t('plan')}</div>
         {agentRun?.plan.length

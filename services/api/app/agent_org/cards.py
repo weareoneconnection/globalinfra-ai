@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from ..agents import AGENTS
 from ..i18n import bi
 
-CARD_VERSION = "2.0"
+CARD_VERSION = "3.0"
 
 # Agents that coordinate the organization rather than analyse a discipline.
 GOVERNANCE_AGENTS = ("planning", "localization", "verification")
@@ -177,6 +177,13 @@ SPECS: dict[str, dict] = {
         tools=("knowledge.search", "project.status", "case.precedents"),
         actions=(_action("Record the risk in the register with an owner and mitigation", "将风险登记入册并指定负责人与缓解措施", "Risk Manager", "风险经理"),),
         gap=None,
+    ),
+    "design-review": dict(
+        focus=bi("design review, RFIs and design decisions", "设计评审、技术澄清与设计决策"),
+        terms="design review rfi request for information clarification comment drawing revision specification design decision 设计 评审 技术澄清 意见 图纸 版次 规范 设计决策",
+        tools=("knowledge.search", "drawing.review"),
+        actions=(_action("Log the RFI or comment, route it to the designer of record and record the design decision with its drawing revision", "登记技术澄清或评审意见，转交设计责任方，并连同图纸版次记录设计决策", "Design Manager", "设计经理"),),
+        gap=bi("Which RFI or design comment, and which drawing number and revision, does this concern?", "涉及哪一份技术澄清或评审意见，对应哪个图号与版次？"),
     ),
     "drawing_qto": dict(
         focus=bi("drawing review and quantity takeoff", "图纸会审与工程量计算"),

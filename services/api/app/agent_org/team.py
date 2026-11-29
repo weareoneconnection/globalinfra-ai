@@ -1,8 +1,12 @@
 """Dynamic team assembly.
 
 The team starts from the core specialists for the case type (the same
-mapping intake uses for ``recommended_agents``), then adds specialists
-whose trigger signals appear in the case. When a model is configured it may
+mapping intake uses for ``recommended_agents``), then adds specialists for
+the entities the case names (an NCR or SIR number, an RFI, a drawing
+number, a contract clause, a variation order, an extension of time, an
+amount, a permit reference), then specialists whose trigger keywords appear
+in the case. Entity signals come first because a cited record is stronger
+evidence of the discipline involved than a keyword. When a model is configured it may
 propose up to two further specialists from the card registry; proposals
 outside the registry, governance agents and duplicates are ignored. Every
 member carries the reason it was selected.
@@ -18,6 +22,37 @@ from ..llm import LLMError, generate
 from .cards import CARDS, SPECIALIST_IDS
 
 MAX_TEAM = 6
+
+# (agent, pattern, bilingual reason). An entity is a reference the case cites,
+# so the agent it calls for joins ahead of keyword triggers.
+ENTITY_SIGNALS: list[tuple[str, re.Pattern, dict]] = [
+    ("corrective_action", re.compile(r"\b(?:NCR|SIR)[-\s#]?\d{2,}", re.IGNORECASE),
+     bi("the case cites a non-conformance or inspection report", "案例引用了不符合项或检查报告编号")),
+    ("hse", re.compile(r"safety\s+ncr|安全\s*NCR", re.IGNORECASE),
+     bi("the case cites a safety NCR", "案例引用了安全 NCR")),
+    ("design-review", re.compile(r"\bRFI[-\s#]?\d{2,}", re.IGNORECASE),
+     bi("the case cites a request for information", "案例引用了技术澄清（RFI）编号")),
+    ("drawing_qto", re.compile(r"\b(?:DRW|DWG)[-/][A-Z0-9/-]*\d|\bPD(?:[/_][A-Z0-9-]{1,24}){5,10}\b", re.IGNORECASE),
+     bi("the case cites a drawing number", "案例引用了图号")),
+    ("contract", re.compile(r"\b(?:sub-?clause|clause|cl\.)\s*\d+(?:\.\d+)*|第\s*\d+(?:\.\d+)*\s*条", re.IGNORECASE),
+     bi("the case cites a contract clause", "案例引用了合同条款")),
+    ("cost", re.compile(r"\bVO[-\s#]?\d+|\b(?:RM|MYR|USD|US\$|IDR|SAR|AED)\s?[\d,]+", re.IGNORECASE),
+     bi("the case cites a variation order or an amount", "案例引用了变更指令编号或金额")),
+    ("claims", re.compile(r"extension of time(?: of)?\s*\d+\s*days?|\d+\s*days?\s*(?:of\s*)?(?:extension|eot)|工期(?:延长|顺延)\s*\d+\s*天|(?:延长|顺延)工期\s*\d+\s*天", re.IGNORECASE),
+     bi("the case states an extension of time", "案例写明了工期延长天数")),
+    ("compliance", re.compile(r"(?:permit|approval|licen[cs]e|amdal|sppl)\s*(?:no\.?|number|ref\.?)?\s*[:#]?\s*[A-Z0-9/-]*\d", re.IGNORECASE),
+     bi("the case cites a permit or approval reference", "案例引用了许可或批文编号")),
+]
+
+
+def entities(text: str) -> list[dict]:
+    """Every entity signal found in the text, in signal order (one per agent)."""
+    found = []
+    for agent_id, pattern, _ in ENTITY_SIGNALS:
+        match = pattern.search(text or "")
+        if match:
+            found.append({"agent_id": agent_id, "entity": " ".join(match.group(0).split())})
+    return found
 MAX_MODEL_ADDITIONS = 2
 
 # (agent, trigger keywords, bilingual reason). Keywords are matched on the
@@ -55,7 +90,7 @@ TRIGGERS: list[tuple[str, tuple[str, ...], dict]] = [
 @dataclass(frozen=True)
 class Member:
     agent_id: str
-    source: str  # core | signal | model
+    source: str  # core | entity | signal | model
     rationale: dict
 
     def payload(self) -> dict:
@@ -74,6 +109,15 @@ def rule_team(text: str, case_type: str, risk: str, core_map: dict, default: lis
     lowered = text.lower()
     team = _core(case_type, label or {}, core_map, default)
     chosen = {member.agent_id for member in team}
+    reasons = {agent_id: reason for agent_id, _, reason in ENTITY_SIGNALS}
+    for hit in entities(text):
+        agent_id = hit["agent_id"]
+        if len(team) >= MAX_TEAM:
+            break
+        if agent_id not in chosen and agent_id in CARDS:
+            reason = reasons[agent_id]
+            team.append(Member(agent_id, "entity", bi(f"{reason['en']} (entity: “{hit['entity']}”)", f"{reason['zh']}（实体：“{hit['entity']}”）")))
+            chosen.add(agent_id)
     for agent_id, keywords, reason in TRIGGERS:
         if len(team) >= MAX_TEAM:
             break

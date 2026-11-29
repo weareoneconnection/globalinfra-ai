@@ -115,14 +115,14 @@
     "teamBadge": "进行中"
   },
   "Agents": {
-    "eyebrow": "智能体组织 2.0",
+    "eyebrow": "智能体组织 3.0",
     "title": "智能体组织",
     "subtitle": "每个案例由组队调度按事件内容组建专家团队；智能体调用真实工具、给出结构化结论，协调器发现冲突和缺口，计划与核验后才进入人工审批。所有智能体只有建议权。",
     "available": "{count} 个专业智能体",
     "flow": [
       {
         "title": "组队调度",
-        "text": "核心成员 + 按信号加入，记录理由"
+        "text": "核心成员 + 引用实体 + 关键词，记录理由"
       },
       {
         "title": "专业智能体",
@@ -130,7 +130,7 @@
       },
       {
         "title": "协调器",
-        "text": "发现冲突与缺口，必要时向人提问"
+        "text": "冲突双方并排展示；弃权者换词二次检索"
       },
       {
         "title": "计划",
@@ -138,7 +138,7 @@
       },
       {
         "title": "核验",
-        "text": "结论与证据逐条对照"
+        "text": "三档：通过 / 部分通过 / 未通过"
       },
       {
         "title": "人工审批",
@@ -154,8 +154,7 @@
     "colConsistency": "结论有依据",
     "colModelCalls": "模型调用",
     "colChecks": "组织核验",
-    "checksPassed": "通过",
-    "checksFailed": "未通过",
+    "checks": {"PASSED": "通过", "PARTIAL": "部分通过", "FAILED": "未通过"},
     "scoreKicker": "表现",
     "scoreTitle": "智能体成绩单",
     "scoreNote": "按每个案例最近一次运行统计",
@@ -166,6 +165,8 @@
     "colInput": "需补充",
     "colLlm": "大模型产出",
     "colRejected": "被驳回案例",
+    "colHuman": "人工复核准确率",
+    "humanTitle": "已复核 {reviewed} 项，其中被人工修正 {corrected} 项",
     "practiceKicker": "专业领域",
     "agentsCount": "{count} 个智能体",
     "advisory": "仅建议",
@@ -931,13 +932,22 @@
     "docStatuses": {"CURRENT": "现行", "SUPERSEDED": "已被取代", "DRAFT": "草稿"},
     "sourcesUncited": "其他检索结果（{count} 条，回答未引用）",
     "orgTeam": "专家团队（{count} 人）",
-    "orgSource": {"core": "核心成员", "signal": "按信号加入", "model": "大模型建议"},
+    "orgSource": {"core": "核心成员", "entity": "按引用实体加入", "signal": "按关键词加入", "model": "大模型建议"},
     "orgStatus": {"SUPPORTED": "有依据", "GAP": "证据缺口", "NEEDS_INPUT": "需补充信息"},
     "orgQuestions": "智能体需要你补充",
     "orgAnswerPlaceholder": "填写后系统会重新分析",
     "orgAnswer": "提交并重新分析",
     "orgReanalyzing": "重新分析中…",
     "orgUnresolved": "需要人工决定",
+    "orgConflictBasis": "依据",
+    "orgConflictNone": "无可靠依据",
+    "orgPending": "待补资料",
+    "orgCandidates": "二次检索候选依据（需人工核对）：{refs}",
+    "orgVerification": {"PASSED": "核验通过", "PARTIAL": "部分通过", "FAILED": "未通过"},
+    "orgConfirm": "确认",
+    "orgCorrect": "修正",
+    "orgCorrectPlaceholder": "哪里不对？",
+    "orgReview": {"CONFIRMED": "已人工确认", "CORRECTED": "已人工修正"},
     "approvalsNone": "目前没有待审批事项。"
   },
   "Skills": {"eyebrow": "全生命周期技能库", "title": "技能库", "subtitle": "技能是可复用的标准作业流程：按固定步骤调用智能体，汇总成交付物，最后交给人做决定。", "count": "{count} 个技能 · v{version}", "steps": "执行步骤", "experts": "参与专家", "gates": "人工关口", "deliverable": "交付物", "boundary": "边界", "run": "在助手中运行", "example": "示例输入", "roadmap": "路线图（规划中）", "roadmapText": "供应商资质与交期核查、技术规格书比对、人员资质到期提醒需要先接入采购与人力数据，接入后按同一结构上线，作为企业 SaaS 的可配置单元。"},
