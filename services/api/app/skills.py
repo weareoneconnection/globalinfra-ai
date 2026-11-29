@@ -227,10 +227,17 @@ TAKEOFF_QUESTION = bi(
 
 def _plan_drawing(message: str, ctx: PlanContext) -> list[Step]:
     # Both questions carry the user's message so the drawing number in it is found.
+    # The drawing agent routes a question by its words (review is checked before
+    # take-off), so each step drops the other step's trigger words: a message such
+    # as "会审…并列出工程量" must not turn the take-off step into a second review.
+    from .drawings import _REVIEW_QUESTION, _TAKEOFF_QUESTION
+
     text = message.strip()[:300]
+    for_review = " ".join(_TAKEOFF_QUESTION.sub(" ", text).split())
+    for_takeoff = " ".join(_REVIEW_QUESTION.sub(" ", text).split())
     return [
-        Step("drawing", query=f"{REVIEW_QUESTION['zh']} {text}".strip()),
-        Step("drawing", query=f"{TAKEOFF_QUESTION['zh']} {text}".strip()),
+        Step("drawing", query=f"{REVIEW_QUESTION['zh']} {for_review}".strip()),
+        Step("drawing", query=f"{TAKEOFF_QUESTION['zh']} {for_takeoff}".strip()),
     ]
 
 
@@ -578,8 +585,8 @@ SKILLS: dict[str, Skill] = {s.id: s for s in (
         summary=bi("Turns a non-conformance report into a work order with its specification basis and similar cases, "
                    "then routes it through rectification, evidence, re-inspection and sign-off.",
                    "把不合格项报告转成工单，给出规范依据和类似案例，再走整改、留证、复检、签字关闭。"),
-        example=bi("NCR-0123: concrete cover to pier P12 reinforcement measured 28 mm against 50 mm specified. Rectify within 7 days.",
-                   "NCR-0123：P12 墩钢筋保护层实测 28 mm，设计要求 50 mm，要求 7 天内整改。"),
+        example=bi("NCR-0123 on MY-RAIL-A: concrete cover to pier P12 reinforcement measured 28 mm against 50 mm specified. Rectify within 7 days.",
+                   "NCR-0123：MY-RAIL-A P12 墩钢筋保护层实测 28 mm，设计要求 50 mm，要求 7 天内整改。"),
         signals=re.compile(r"\bNCR\b|不合格|非符合|non-?conformance|整改通知|质量缺陷|defect notice", re.IGNORECASE),
         steps=("intake", "knowledge", "precedents"),
         purposes=(bi("Create the NCR work order", "建立不合格项工单"), bi("Find the specification basis", "查规范依据"),
@@ -600,8 +607,8 @@ SKILLS: dict[str, Skill] = {s.id: s for s in (
         summary=bi("Reads an owner's or engineer's letter in any language, finds the contract and regulatory basis, "
                    "and drafts cited reply points for the contracts team.",
                    "读懂任意语言的业主或监理来函，查合同与法规依据，起草带引用的回函要点供合同团队审定。"),
-        example=bi("Engineer's letter: the contractor shall submit a revised programme within 14 days and explain the delay at Section 3.",
-                   "监理来函：承包商须在 14 天内提交修订进度计划，并说明第 3 标段延误原因。"),
+        example=bi("Engineer's letter on MY-RAIL-A: the contractor shall submit a revised programme within 14 days and explain the delay at Section 3.",
+                   "MY-RAIL-A 监理来函：承包商须在 14 天内提交修订进度计划，并说明第 3 标段延误原因。"),
         signals=re.compile(r"来函|业主函|监理函|回函|\bletter\b|notice to|通知函", re.IGNORECASE),
         steps=("intake", "knowledge", "draft"),
         purposes=(bi("Read the letter into a work order", "读懂来函并建单"), bi("Find the contract basis", "查合同与法规依据"),
@@ -621,7 +628,7 @@ SKILLS: dict[str, Skill] = {s.id: s for s in (
         summary=bi("Reviews an uploaded foreign-language drawing for issues and missing information and drafts "
                    "the measurable quantities, each traced to the sheet.",
                    "对已上传的外文图纸做会审，找出问题和缺失信息，并起草可计量的工程量，每项可追溯到原图。"),
-        example=bi("Review drawing DRW-A-101 and list its quantities.", "会审图纸 DRW-A-101 并列出工程量。"),
+        example=bi("Review MY-RAIL-A drawing STA-A-101 and list its quantities.", "会审 MY-RAIL-A 图纸 STA-A-101 并列出工程量。"),
         signals=re.compile(r"会审|算量|工程量|take-?off|bill of quantities|drawing review", re.IGNORECASE),
         steps=("drawing", "drawing"),
         purposes=(bi("Review: issues and missing information", "会审：问题与缺失信息"), bi("Take-off: measurable quantities", "算量：可计量工程量")),
@@ -639,8 +646,8 @@ SKILLS: dict[str, Skill] = {s.id: s for s in (
         summary=bi("Turns a site safety event into an HSE work order, finds the reporting obligations and similar "
                    "incidents, and routes corrective actions into the closure loop.",
                    "把现场安全事件转成 HSE 工单，查出报告义务和类似事件，并把纠正措施纳入整改闭环。"),
-        example=bi("This morning a worker fell from the scaffold at pier P47 and was taken to hospital; the edge guardrail was missing.",
-                   "今天上午 P47 墩一名工人从脚手架坠落送医，临边防护栏缺失。"),
+        example=bi("This morning on MY-RAIL-A a worker fell from the scaffold at pier P47 and was taken to hospital; the edge guardrail was missing.",
+                   "今天上午 MY-RAIL-A P47 墩一名工人从脚手架坠落送医，临边防护栏缺失。"),
         signals=re.compile(r"安全事件|事故|受伤|坠落|险情|未遂|\bSIR\b|incident|injur|near miss|fatal", re.IGNORECASE),
         steps=("intake", "knowledge", "precedents"),
         purposes=(bi("Create the HSE work order", "建立 HSE 工单"), bi("Find reporting obligations", "查报告义务"),
@@ -729,8 +736,8 @@ SKILLS: dict[str, Skill] = {s.id: s for s in (
         summary=bi("Turns a request for information into a tracked work order, finds the specification basis and drafts "
                    "cited answer points for the design manager.",
                    "把设计 RFI 转成可跟踪的工单，查规范依据，起草带引用的答复要点供设计经理审定。"),
-        example=bi("RFI-045: the drawing shows 200 mm slab at grid C-4 but the schedule says 250 mm; please confirm.",
-                   "RFI-045：C-4 轴线楼板图纸为 200 mm，构件表为 250 mm，请确认。"),
+        example=bi("RFI-045 on MY-RAIL-A: the drawing shows 200 mm slab at grid C-4 but the schedule says 250 mm; please confirm.",
+                   "RFI-045（MY-RAIL-A）：C-4 轴线楼板图纸为 200 mm，构件表为 250 mm，请确认。"),
         signals=re.compile(r"\bRFI\b|request for information|设计澄清|技术核定", re.IGNORECASE),
         steps=("intake", "knowledge", "draft"),
         purposes=(bi("Track the RFI as a work order", "建单跟踪 RFI"), bi("Find the specification basis", "查规范依据"),
