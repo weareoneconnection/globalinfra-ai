@@ -2,16 +2,6 @@
 :root{color-scheme:dark}
 :root[data-theme="light"]{color-scheme:light;--bg:#f3f7f9;--bg2:#eaf1f4;--panel:#ffffff;--panel2:#f6fafb;--line:rgba(32,72,92,.13);--line2:rgba(32,72,92,.24);--text:#0f2531;--muted:#587380;--cyan:#0b84a5;--green:#14865a;--amber:#b26a00;--red:#cf3c3c;--blue:#3b5bdb;--orange:#c4511a;--violet:#7a4bd8;--teal:#0d8478;--shadow:0 14px 40px rgba(20,50,70,.10)}
 :root[data-theme="light"] body{background:radial-gradient(circle at 72% -10%,rgba(47,132,167,.13),transparent 32%),linear-gradient(180deg,#f1f5f7,#f2f5f8 50%,#f0f5f7)}
-:root[data-theme="light"] .sidebar{background:rgba(239,244,247,.94)}
-:root[data-theme="light"] .brand p{color:#668390}
-:root[data-theme="light"] .nav-section{color:#84a0ac}
-:root[data-theme="light"] .nav a{color:#4a636e}
-:root[data-theme="light"] .nav a:hover{color:#031115;background:rgba(0,0,0,.035)}
-:root[data-theme="light"] .nav a.active{color:#000000;background:linear-gradient(90deg,rgba(5,127,157,.14),rgba(5,127,157,.035));border-color:rgba(5,127,157,.18)}
-:root[data-theme="light"] .nav-icon{background:rgba(0,0,0,.045);color:#0d5f72}
-:root[data-theme="light"] .nav a.active .nav-icon{background:rgba(5,127,157,.17);color:#002e36}
-:root[data-theme="light"] .sidebar-foot{background:rgba(0,0,0,.02);color:#465c65}
-:root[data-theme="light"] .sidebar-foot>span{color:#7895a1}
 :root[data-theme="light"] .topbar{background:rgba(240,245,247,.78)}
 :root[data-theme="light"] .scope{color:#6a8591}
 :root[data-theme="light"] .scope b{color:#374950}
