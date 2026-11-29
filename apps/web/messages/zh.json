@@ -45,6 +45,7 @@
           { "href": "/integrations", "label": "企业集成", "icon": "↔" },
           { "href": "/platform", "label": "孪生控制", "icon": "P8" },
           { "href": "/agents", "label": "智能体组织", "icon": "AI" },
+          { "href": "/skills", "label": "技能库", "icon": "SK" },
           { "href": "/architecture", "label": "架构", "icon": "⌘" }
         ]
       }
@@ -902,7 +903,7 @@
     "confirmBadge": "待确认",
     "confirmHint": "没能从内容中确定是哪个项目。系统不会替你猜——选择项目后，专家会重新分析并生成审批事项。",
     "understanding": "正在理解你的需求…",
-    "methods": {"llm": "大模型理解", "rules": "规则识别", "user": "按你的选择"},
+    "methods": {"llm": "大模型理解", "rules": "规则识别", "user": "按你的选择", "skill": "技能流程"},
     "caseStatusIntro": "工单 {id} 的当前状态：{status}。",
     "knowledgeSources": "引用来源（{count} 条）",
     "statuses": {"NEEDS_PROJECT_CONFIRMATION": "待确认项目归属", "AWAITING_APPROVAL": "等待人工审批", "APPROVED": "已批准，可生成回复草稿", "EXECUTED": "草稿已生成，等待独立核验", "EXECUTION_FAILED": "草稿生成失败，可重试", "VERIFIED": "已核验，可关闭", "VERIFICATION_FAILED": "核验未通过", "CLOSED": "已关闭", "REJECTED": "已驳回，需返工"},
@@ -938,5 +939,7 @@
     "orgReanalyzing": "重新分析中…",
     "orgUnresolved": "需要人工决定",
     "approvalsNone": "目前没有待审批事项。"
-  }
+  },
+  "Skills": {"eyebrow": "全生命周期技能库", "title": "技能库", "subtitle": "技能是可复用的标准作业流程：按固定步骤调用智能体，汇总成交付物，最后交给人做决定。", "count": "{count} 个技能 · v{version}", "steps": "执行步骤", "experts": "参与专家", "gates": "人工关口", "deliverable": "交付物", "boundary": "边界", "run": "在助手中运行", "example": "示例输入", "roadmap": "路线图（规划中）", "roadmapText": "供应商资质与交期核查、技术规格书比对、人员资质到期提醒需要先接入采购与人力数据，接入后按同一结构上线，作为企业 SaaS 的可配置单元。"},
+  "AssistantSkills": {"bar": "技能", "none": "自动", "hint": "已选择技能「{name}」：{example}", "hintNoText": "已选择技能「{name}」，直接发送即可。", "suggest": "这条消息适合用「{name}」技能处理", "runAs": "用技能重新运行", "deliverable": "技能交付物", "complete": "已完成", "partial": "部分步骤失败：{steps}", "gates": "接下来由人完成", "open": "打开", "fromStep": "来自 S{step}"}
 }

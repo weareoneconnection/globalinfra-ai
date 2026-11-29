@@ -45,6 +45,7 @@
           { "href": "/integrations", "label": "Integrations", "icon": "↔" },
           { "href": "/platform", "label": "Twin Control", "icon": "P8" },
           { "href": "/agents", "label": "Agent Organization", "icon": "AI" },
+          { "href": "/skills", "label": "Skill Library", "icon": "SK" },
           { "href": "/architecture", "label": "Architecture", "icon": "⌘" }
         ]
       }
@@ -902,7 +903,7 @@
     "confirmBadge": "Needs confirmation",
     "confirmHint": "The project could not be determined from the content, and the system will not guess. Pick a project and the specialists will re-run the analysis and create the approval items.",
     "understanding": "Understanding your request…",
-    "methods": {"llm": "LLM", "rules": "rules", "user": "your choice"},
+    "methods": {"llm": "LLM", "rules": "rules", "user": "your choice", "skill": "skill playbook"},
     "caseStatusIntro": "Current status of work order {id}: {status}.",
     "knowledgeSources": "Sources cited ({count})",
     "statuses": {"NEEDS_PROJECT_CONFIRMATION": "waiting for project confirmation", "AWAITING_APPROVAL": "awaiting human approval", "APPROVED": "approved, ready to generate the reply draft", "EXECUTED": "draft generated, awaiting independent verification", "EXECUTION_FAILED": "draft generation failed, can be retried", "VERIFIED": "verified, ready to close", "VERIFICATION_FAILED": "verification failed", "CLOSED": "closed", "REJECTED": "rejected, rework required"},
@@ -938,5 +939,7 @@
     "orgReanalyzing": "Re-analyzing…",
     "orgUnresolved": "Needs a human decision",
     "approvalsNone": "Nothing is awaiting approval."
-  }
+  },
+  "Skills": {"eyebrow": "Lifecycle skill library", "title": "Skill library", "subtitle": "A skill is a reusable standard procedure: it calls agents in fixed steps, assembles a deliverable, and hands the decision to people.", "count": "{count} skills · v{version}", "steps": "Steps", "experts": "Specialists", "gates": "Human gates", "deliverable": "Deliverable", "boundary": "Boundary", "run": "Run in assistant", "example": "Example input", "roadmap": "Roadmap (planned)", "roadmapText": "Supplier qualification and lead time, specification comparison and workforce credential expiry need procurement and HR data first; once connected they follow the same structure as configurable enterprise SaaS units."},
+  "AssistantSkills": {"bar": "Skill", "none": "Auto", "hint": "Skill “{name}” selected: {example}", "hintNoText": "Skill “{name}” selected; just send.", "suggest": "This message fits the “{name}” skill", "runAs": "Re-run as skill", "deliverable": "Skill deliverable", "complete": "Complete", "partial": "Some steps failed: {steps}", "gates": "Next, done by people", "open": "Open", "fromStep": "from S{step}"}
 }

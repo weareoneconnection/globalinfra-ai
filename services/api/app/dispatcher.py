@@ -296,6 +296,8 @@ class DispatchRequest(BaseModel):
     project_id: int | None = Field(default=None, gt=0)
     model_route: Literal["local", "openai", "auto"] | None = None
     data_classification: Literal["public", "internal", "restricted"] = "internal"
+    # Run a lifecycle skill (``app.skills``) instead of planning the message.
+    skill_id: str | None = Field(default=None, max_length=64)
 
 
 @dataclass
@@ -1130,10 +1132,21 @@ async def dispatch(payload: DispatchRequest, lang: str, principal: Principal, em
         db.close()
     await emit({"type": "session", "session_id": session_id, "context_case_id": ctx.case_id})
 
+    from .skills import SKILLS, deliverable as skill_deliverable, suggest as suggest_skill  # skills import this module
+
     reset_routing_trace()
     started = perf_counter()
-    steps, reply, method = await plan_dispatch(payload, lang, ctx, history)
+    skill = SKILLS.get(payload.skill_id) if payload.skill_id else None
+    if skill is not None:
+        # A skill is a fixed, versioned playbook: its steps are not re-planned.
+        await emit({"type": "skill", **skill.view(lang)})
+        steps, reply, method = _dedupe(skill.plan(payload.message, ctx)), None, "skill"
+    else:
+        steps, reply, method = await plan_dispatch(payload, lang, ctx, history)
     await emit({"type": "plan", "method": method, "steps": [_step_view(i, s, lang) for i, s in enumerate(steps)]})
+    suggested = suggest_skill(payload.message) if skill is None else None
+    if suggested is not None:
+        await emit({"type": "skill_suggestion", "id": suggested.id, "name": localize(suggested.name, lang)})
 
     results: list[dict] = []
     summary_method, dropped = None, 0
@@ -1154,6 +1167,15 @@ async def dispatch(payload: DispatchRequest, lang: str, principal: Principal, em
         reply = reply or ""
         await emit({"type": "reply", "text": reply or None})
 
+    output = None
+    if skill is not None:
+        db = SessionLocal(expire_on_commit=False)
+        try:
+            output = skill_deliverable(skill, steps, results, run, db)
+        finally:
+            db.close()
+        await emit({"type": "deliverable", **output})
+
     calls = routing_trace()
     trace = {
         "plan_method": method, "summary_method": summary_method, "dropped_sentences": dropped,
@@ -1163,6 +1185,9 @@ async def dispatch(payload: DispatchRequest, lang: str, principal: Principal, em
         "model_calls": len(calls), "model_routes": calls[-12:],
         "focus_countries": list(ctx.countries),
     }
+    if output is not None:
+        trace["skill"] = {"id": skill.id, "version": skill.version, "status": output["status"],
+                          "failed_steps": output["failed_steps"], "case_id": output["case_id"]}
     await emit({"type": "trace", **trace})
     db = SessionLocal()
     try:
@@ -1200,6 +1225,10 @@ async def dispatch_endpoint(
 ):
     if payload.project_id is not None:
         require_project(principal, payload.project_id, db)
+    from .skills import SKILLS  # skills import this module
+
+    if payload.skill_id is not None and payload.skill_id not in SKILLS:
+        raise HTTPException(404, "Skill not found")
     db.close()  # the stream below opens its own sessions; don't hold this one for its length
     queue: asyncio.Queue = asyncio.Queue()
 
