@@ -1,77 +1,78 @@
 {
-  "package": "GlobalInfra AI 第二届交融杯 AI出海赛道提交材料",
-  "release": "V5.1 最终参赛提交版",
-  "release_time": "2026-10-18T21:53:31+08:00",
-  "data_boundary": "系统、评测与数字孪生示例使用合成数据；尚无真实客户生产验收记录。",
+  "package": "GlobalInfra AI 第二届交融杯 AI出海赛道决赛提交材料",
+  "release": "V6.1 决赛版",
+  "freeze_commit": "4eefd6f722d9fc681da6f16dd5f85e5218124d63",
+  "scoring_standard": "附件5 第二届“交融杯”决赛评分标准 赛道三 AI出海（11 项，100 分）",
+  "data_boundary": "项目、事件、函件、合同样例、数字孪生和评测样本均为合成数据；东海岸铁路资料来自公开报道；条款库为官方法规释义，不构成法律意见。",
   "manual_items_remaining": [
-    "完整团队成员",
-    "平台报名编号",
-    "约四分钟且不超过五分钟的最终录屏",
-    "平台提交回执"
+    "团队成员与报名编号",
+    "配对计时试验结果",
+    "属地专家抽审",
+    "决赛 PPT 与重录视频"
   ],
   "files": [
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/GlobalInfra_AI_AI出海应用设计报告.docx",
-      "bytes": 5384379,
-      "sha256": "f466a9589f7986e12947dafbf937c5a3798080c1c4312614e10f5792bff6a2ae"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/GlobalInfra_AI_AI出海应用设计报告.docx",
+      "bytes": 4737830,
+      "sha256": "802e43acee0902950d4d70ad7f344e2c5cdc4c6eb1b3b9e1e014d6f67167636c"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/GlobalInfra_AI_AI出海应用设计报告.pdf",
-      "bytes": 2217724,
-      "sha256": "553ee3de73b7bfd3dde568fa2947b7e52941a040457f11b0f2b40a704b89a69e"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/GlobalInfra_AI_AI出海应用设计报告.pdf",
+      "bytes": 2641572,
+      "sha256": "58e2e643e9415d72720238bf50703b85ace15690e9fb9b00b46f1dcd47e42313"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/02_五分钟演示脚本与分镜.md",
-      "bytes": 7141,
-      "sha256": "163fd59e5c35e6accf9097c5a63c4047dbeb159809263e8b1044b73973738075"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/02_五分钟演示脚本与分镜.md",
+      "bytes": 5824,
+      "sha256": "6a21887b5567a999926c01820798f4269f8dae87372e0fbf15ab0ef72b6d32ee"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/03_证据真实性与数据边界清单.md",
-      "bytes": 4517,
-      "sha256": "12fd621bcfbfecc8d033a8031f7dfe51738ce550b6fdd3b0c7478edd172336a5"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/03_证据真实性与数据边界清单.md",
+      "bytes": 3777,
+      "sha256": "99da580401f6132021420d5a11ec6811588fb53ff34af8ea35ce031369a4bf17"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/04_模型与算法评测报告.md",
-      "bytes": 5948,
-      "sha256": "162e670224fde5d5774a4ebd1816554435887690fd45a8090a73acf4c7ebe8d1"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/04_模型与算法评测报告.md",
+      "bytes": 4026,
+      "sha256": "0211d23339067c246f006b6ee5d78a4bbc59787e75372cfedf5b30eaad31f3d1"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/05_一键复现与开源说明.md",
-      "bytes": 3303,
-      "sha256": "ba414451c1c052632deeda2f6fa333a9e649ad9bd6746dcd865a11a981278f76"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/05_一键复现与开源说明.md",
+      "bytes": 3146,
+      "sha256": "2d2191856e2e0f81d657746c3b70efc629715b9491962645a9902c3c8c9f71f1"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/06_最终提交检查表.md",
-      "bytes": 2816,
-      "sha256": "3800313e6776a028231e8df3713e899c22bc7c763e0adbde8999a082e9175cca"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/06_最终提交检查表.md",
+      "bytes": 3983,
+      "sha256": "2303edf00b49f8575bf8f725b0576cc2d7ac73aee25564e2b18dae10a2b111be"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/07_参赛版本发布说明.md",
-      "bytes": 4196,
-      "sha256": "68e817014901db706a40a0e20d468314a4b400e95e7b1cfe72017c47aed5818c"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/07_参赛版本发布说明.md",
+      "bytes": 2910,
+      "sha256": "854d2fb834edfccd93e4adf0f4e6b0b0b8adabcd7dc9eec5833512b573281e8d"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/08_第三方组件清单.md",
-      "bytes": 3210,
-      "sha256": "991869460bfef6e611337dd2d0197076c099884b3f8b9ed8273d40c6c88ffed6"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/08_第三方组件清单.md",
+      "bytes": 2650,
+      "sha256": "d86f3ca9ac88aedc418fcf67d1a1f8fc525ab06b9a94bb1c8edf43cedea8be5e"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/README.md",
-      "bytes": 1885,
-      "sha256": "9d4f11add87e46c7f176fa8183ab659a52ee923767de3969017859d3ad58129c"
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/README.md",
+      "bytes": 1442,
+      "sha256": "42c4e768650699a31f73401eab33f9fe37ed6b8b7b1d9afafd0c94932f3087a7"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/开源许可/LICENSE",
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/开源许可/LICENSE",
       "bytes": 11357,
       "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/开源许可/NOTICE.md",
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/开源许可/NOTICE.md",
       "bytes": 585,
       "sha256": "c48e16a9a98ef41390e7a093a8f0aee210a8649de42f1ee108a185ac87700da2"
     },
     {
-      "path": "GlobalInfra_AI_AI出海赛道_提交材料/开源许可/NOTICE.zh-CN.md",
+      "path": "GlobalInfra_AI_AI出海赛道_决赛提交材料_V6.1/开源许可/NOTICE.zh-CN.md",
       "bytes": 502,
       "sha256": "5b157e723aa82f5223b38531d1ba7441de91d6f724a61062770e02867eba3fea"
     }
