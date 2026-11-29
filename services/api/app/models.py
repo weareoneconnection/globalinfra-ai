@@ -855,3 +855,99 @@ class AssistantSession(Base):
     context: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class RectificationTask(Base):
+    """A corrective-action task (整改任务) derived from an NCR / SIR / safety NCR case.
+
+    Status moves only through ``app.rectification`` transitions. Dispatch approval,
+    engineer sign-off and owner/supervisor acceptance are stored on the task with
+    their own digests and signatures; they never touch ``Approval``/``Action`` rows
+    of the case, so the document workflow's approval gating is unaffected.
+    """
+    __tablename__ = "rectification_tasks"
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(String(64), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id"), index=True)
+    source_ref: Mapped[str] = mapped_column(String(120))
+    source_kind: Mapped[str] = mapped_column(String(24))
+    issue_key: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    requirement_items: Mapped[list] = mapped_column(JSON, default=list)
+    responsible_subject: Mapped[str] = mapped_column(String(255))
+    responsible_name: Mapped[str] = mapped_column(String(160))
+    due_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    status: Mapped[str] = mapped_column(String(40), index=True)
+    escalation_level: Mapped[int] = mapped_column(Integer, default=0)
+    recurrence_of: Mapped[str | None] = mapped_column(String(96), nullable=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    dispatch_decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    dispatch_decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    dispatch_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    dispatch_signature: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    dispatch_key_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    accepted_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    accepted_role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closure_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    closure_signature: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    closure_key_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    chain_head: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class RectificationEvidence(Base):
+    """One before/after photo of a corrective action, bound to its content hash,
+    the server receipt time and the previous record in the task's digest chain."""
+    __tablename__ = "rectification_evidence"
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("rectification_tasks.id"), index=True)
+    phase: Mapped[str] = mapped_column(String(16))
+    media_sha256: Mapped[str] = mapped_column(ForeignKey("field_media.sha256"), index=True)
+    storage_ref: Mapped[str] = mapped_column(String(255))
+    media_type: Mapped[str] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    submitted_by: Mapped[str] = mapped_column(String(255))
+    submitted_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    prev_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    record_digest: Mapped[str] = mapped_column(String(64), index=True)
+
+
+class RectificationGapCheck(Base):
+    """Snapshot of the evidence-gap hints for one evidence set. It is advisory:
+    it lists what is missing or unaddressed and never states a pass or fail."""
+    __tablename__ = "rectification_gap_checks"
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("rectification_tasks.id"), index=True)
+    evidence_digest: Mapped[str] = mapped_column(String(64), index=True)
+    result: Mapped[str] = mapped_column(String(24))
+    gaps: Mapped[list] = mapped_column(JSON, default=list)
+    items: Mapped[list] = mapped_column(JSON, default=list)
+    requested_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    prev_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    record_digest: Mapped[str] = mapped_column(String(64))
+
+
+class RectificationInspection(Base):
+    """Qualified engineer re-inspection decision. Signed by a person; the system
+    never produces a PASS on its own."""
+    __tablename__ = "rectification_inspections"
+    id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("rectification_tasks.id"), index=True)
+    outcome: Mapped[str] = mapped_column(String(16))
+    inspector_subject: Mapped[str] = mapped_column(String(255))
+    qualification_ref: Mapped[str] = mapped_column(String(160))
+    comments: Mapped[str] = mapped_column(Text, default="")
+    gap_check_id: Mapped[str] = mapped_column(ForeignKey("rectification_gap_checks.id"))
+    gap_override_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    evidence_digest: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    prev_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    record_digest: Mapped[str] = mapped_column(String(64), index=True)
