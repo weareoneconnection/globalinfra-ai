@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from .config import settings
 from .database import get_db
 from .drawing_lexicon import reading_for_element
+from .drawing_outlines import stitched_outlines
 from .ingestion import record_ingestion_receipt, receipt_payload
 from .llm import LLMError, generate_vision, is_llm_configured
 from .models import (
@@ -48,6 +50,7 @@ MAX_DOCUMENT_WORDS = 1_000_000
 MAX_DOCUMENT_VECTOR_PRIMITIVES = 1_000_000
 MAX_EXTRACTED_LINE_CHARS = 20_000
 MAX_DOCUMENT_TEXT_CHARS = 5_000_000
+logger = logging.getLogger(__name__)
 MAX_ANALYSIS_ELEMENTS = 10_000
 MAX_PREVIEW_DIMENSION = 3_000
 MAX_PREVIEW_PIXELS = 9_000_000
@@ -330,6 +333,77 @@ def _normalize_bbox(box: tuple[float, float, float, float], width: float, height
             round(max(0.0, min(1.0, box[3] / height)), 6)]
 
 
+def _bbox_iou(first: list[float], second: list[float]) -> float:
+    width = min(first[2], second[2]) - max(first[0], second[0])
+    height = min(first[3], second[3]) - max(first[1], second[1])
+    if width <= 0 or height <= 0:
+        return 0.0
+    overlap = width * height
+    union = (
+        (first[2] - first[0]) * (first[3] - first[1])
+        + (second[2] - second[0]) * (second[3] - second[1]) - overlap
+    )
+    return overlap / union if union > 0 else 0.0
+
+
+def _stitched_candidates(
+    drawings: list[dict], label_boxes: list[tuple[str, tuple[float, float, float, float]]],
+    width: float, height: float, page_number: int, existing: list[dict],
+) -> list[dict]:
+    """Room outlines stitched from loose wall lines, as unconfirmed candidates."""
+    try:
+        outlines = stitched_outlines(drawings, label_boxes, width, height)
+    except Exception:  # pragma: no cover - stitching is best-effort and must not break parsing
+        logger.exception("Outline stitching failed on page %s", page_number)
+        return []
+    footprints = [
+        item["bbox"] for item in existing
+        if item.get("properties", {}).get("geometry_type") in {"RECTANGLE_FOOTPRINT", "POLYGON_FOOTPRINT"}
+    ]
+    candidates = []
+    for number, outline in enumerate(outlines, start=1):
+        bbox = _normalize_bbox(outline["box"], width, height)
+        if any(_bbox_iou(bbox, other) >= 0.95 for other in footprints):
+            continue  # already offered as a closed-path candidate
+        label = outline["labels"][0]
+        points = outline["points"]
+        candidates.append({
+            "type": "SPACE",
+            "label": "stitched outline candidate",
+            "value": f"Stitched outline P{page_number}-{number}: {label}"[:240],
+            "unit": None,
+            "page": page_number,
+            "bbox": bbox,
+            "confidence": 0.6,
+            "method": "PDF_VECTOR_GEOMETRY",
+            "state": "INFERRED",
+            "properties": {
+                "source_text": (
+                    f"Outline stitched from separate PDF wall lines around label '{label}'; "
+                    f"{outline['inferred_boundary_edges']} of {outline['boundary_edges']} boundary edges "
+                    "are inferred closures (openings, column gaps) - requires human confirmation"
+                )[:500],
+                "geometry_type": "POLYGON_FOOTPRINT",
+                "outline": [[round(x / width, 6), round(y / height, 6)] for x, y in points],
+                "outline_points": [[round(x, 6), round(y, 6)] for x, y in points],
+                "source_area_points2": round(outline["area_points2"], 6),
+                "semantic_boundary": "CANDIDATE_NOT_CONFIRMED",
+                "stitch": {
+                    "method": "WALL_LAYER_FACE_STITCH",
+                    "labels": outline["labels"],
+                    "label_bboxes": [
+                        _normalize_bbox(box, width, height) for box in outline["label_boxes"]
+                    ],
+                    "wall_layer": outline["wall_layer"],
+                    "boundary_edges": outline["boundary_edges"],
+                    "inferred_boundary_edges": outline["inferred_boundary_edges"],
+                    "warnings": outline["warnings"],
+                },
+            },
+        })
+    return candidates
+
+
 def _parse_pdf(content: bytes) -> list[ParsedPage]:
     try:
         import fitz  # type: ignore
@@ -366,6 +440,7 @@ def _parse_pdf(content: bytes) -> list[ParsedPage]:
             for word in words:
                 groups.setdefault((int(word[5]), int(word[6])), []).append(word)
             lines: list[ParsedLine] = []
+            label_boxes: list[tuple[str, tuple[float, float, float, float]]] = []
             for grouped in groups.values():
                 grouped.sort(key=lambda item: item[0])
                 parts = [str(item[4]) for item in grouped]
@@ -385,6 +460,7 @@ def _parse_pdf(content: bytes) -> list[ParsedPage]:
                     max(float(item[3]) for item in grouped),
                 )
                 lines.append(ParsedLine(index + 1, line_text, _normalize_bbox(box, width, height)))
+                label_boxes.append((line_text, box))
             geometry: list[dict] = []
             boundary_candidates: list[dict] = []
             try:
@@ -558,6 +634,13 @@ def _parse_pdf(content: bytes) -> list[ParsedPage]:
                     if total_geometry > MAX_ANALYSIS_ELEMENTS:
                         raise HTTPException(422, "Drawing exceeds the 10,000-element analysis safety limit")
                     geometry.append(boundary)
+                for stitched in _stitched_candidates(
+                    drawings, label_boxes, width, height, index + 1, geometry
+                ):
+                    total_geometry += 1
+                    if total_geometry > MAX_ANALYSIS_ELEMENTS:
+                        raise HTTPException(422, "Drawing exceeds the 10,000-element analysis safety limit")
+                    geometry.append(stitched)
             except HTTPException:
                 raise
             except Exception:

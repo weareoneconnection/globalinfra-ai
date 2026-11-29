@@ -548,3 +548,94 @@ def test_assistant_answers_review_and_takeoff_questions(client):
     takeoff = client.post(f"/drawings/{drawing_id}/ask", json={"question": "What is the masonry quantity?"}).json()
     assert takeoff["answer"].startswith("Quantity takeoff draft") and "not estimated" in takeoff["answer"]
     assert takeoff["grounded"] is False
+
+
+# ---------------------------------------------------------------------------
+# 4. Room outlines stitched from separate wall lines (SYNTHETIC drawings)
+# ---------------------------------------------------------------------------
+
+def _wall_plan_pdf(label: str | None = "STORE ROOM", second_label: str | None = None) -> bytes:
+    """SYNTHETIC plan: a 200 x 150 pt room drawn CAD-style from loose double lines.
+
+    The top wall has a door opening closed by jamb caps (x 260-300), the left
+    wall is interrupted by an undrawn column (y 210-230), and thin dimension /
+    leader lines sit inside the room on a different stroke layer.
+    """
+    walls = [
+        # top wall, door opening between the caps at x=260 and x=300
+        ((194, 144), (260, 144)), ((300, 144), (406, 144)),
+        ((200, 150), (260, 150)), ((300, 150), (400, 150)),
+        ((260, 144), (260, 150)), ((300, 144), (300, 150)),
+        # left wall with a column gap
+        ((194, 144), (194, 210)), ((194, 230), (194, 306)),
+        ((200, 150), (200, 210)), ((200, 230), (200, 300)),
+        # right and bottom walls
+        ((406, 144), (406, 306)), ((400, 150), (400, 300)),
+        ((194, 306), (406, 306)), ((200, 300), (400, 300)),
+    ]
+    document = fitz.open()
+    page = document.new_page(width=842, height=595)
+    for start, end in walls:
+        page.draw_line(fitz.Point(*start), fitz.Point(*end), width=0.8)
+    # Annotation layer: a dimension line across the room and a leader.
+    page.draw_line(fitz.Point(220, 280), fitz.Point(380, 280), width=0.2)
+    page.draw_line(fitz.Point(250, 250), fitz.Point(350, 200), width=0.2)
+    if label:
+        page.insert_text((270, 230), label, fontsize=8)
+    if second_label:
+        page.insert_text((330, 190), second_label, fontsize=8)
+    page.insert_text((600, 560), "SYNTHETIC TEST DRAWING", fontsize=6)
+    payload = document.tobytes(garbage=4, deflate=True)
+    document.close()
+    return payload
+
+
+def _stitched(body: dict) -> list[dict]:
+    return [item for item in body["elements"] if item["label"] == "stitched outline candidate"]
+
+
+def test_stitched_outline_closes_room_across_opening_and_column_gap(client):
+    body = _upload(client, _wall_plan_pdf())
+    [outline] = _stitched(body)
+    properties = outline["properties"]
+    assert outline["type"] == "SPACE" and outline["state"] == "INFERRED"
+    assert outline["extraction_method"] == "PDF_VECTOR_GEOMETRY"
+    assert properties["semantic_boundary"] == "CANDIDATE_NOT_CONFIRMED"
+    assert properties["geometry_type"] == "POLYGON_FOOTPRINT"
+    # Inner faces of the walls: 200 x 150 pt, not the outer faces or a leak.
+    assert properties["source_area_points2"] == pytest.approx(200 * 150, rel=0.01)
+    assert sorted(map(tuple, properties["outline_points"])) == pytest.approx(
+        sorted([(200, 150), (400, 150), (400, 300), (200, 300)]), abs=1
+    )
+    stitch = properties["stitch"]
+    assert stitch["labels"] == ["STORE ROOM"]
+    assert stitch["wall_layer"]["stroke_width"] == 0.8
+    # The door opening and the column gap are inferred closures and say so.
+    assert stitch["inferred_boundary_edges"] >= 2
+    assert "OUTLINE_USES_INFERRED_CLOSURES" in stitch["warnings"]
+    assert "requires human confirmation" in properties["source_text"]
+
+
+def test_stitched_outline_needs_a_room_label(client):
+    assert _stitched(_upload(client, _wall_plan_pdf(label=None))) == []
+
+
+def test_stitched_outline_warns_when_labels_share_a_face(client):
+    [outline] = _stitched(_upload(client, _wall_plan_pdf(second_label="TOILET")))
+    stitch = outline["properties"]["stitch"]
+    assert sorted(stitch["labels"]) == ["STORE ROOM", "TOILET"]
+    assert "MULTIPLE_SPACE_LABELS_MAY_MERGE_SPACES" in stitch["warnings"]
+
+
+def test_stitched_outline_counts_only_after_confirmation(client):
+    body = _upload(client, _wall_plan_pdf())
+    drawing_id = body["document"]["id"]
+    _confirm_parameters(client, drawing_id)
+    lines = _lines(client.get(f"/drawings/{drawing_id}/takeoff").json())
+    assert lines["A"]["blocked_reason"] == "NO_CONFIRMED_ROOM_FOOTPRINT"
+    [outline] = _stitched(body)
+    _confirm(client, drawing_id, field=outline["id"], value="STORE ROOM")
+    lines = _lines(client.get(f"/drawings/{drawing_id}/takeoff").json())
+    f = POINT_M_AT_1_100
+    assert lines["A.1"]["quantity"] == pytest.approx(200 * 150 * f * f, rel=0.01)
+    assert "STORE ROOM" in lines["A.1"]["description"]
