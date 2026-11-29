@@ -24,6 +24,7 @@ from .field_data import seed_field_records
 from .knowledge_review import CLAUSE_STATUS, TERM_STATUS, latest_reviews, load_reviews, review_summary
 from .config import settings
 from .i18n import bi, get_lang, localize
+from .expert_knowledge import seed_expert_knowledge
 from .models import CountryPack, KnowledgeDocument, Project, utc_now
 from .multilingual import detect_language, expand_query
 from .retrieval import KnowledgeIndex
@@ -424,6 +425,7 @@ def seed_country_knowledge(db: Session) -> None:
                 setattr(document, key, value)
     _seed_project_procedures(db)
     _seed_clause_library(db)
+    seed_expert_knowledge(db)
     seed_field_records(db)
     db.commit()
 

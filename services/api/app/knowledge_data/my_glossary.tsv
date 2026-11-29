@@ -249,3 +249,14 @@ MY-GL-0247	workforce	working hours	工作时间	waktu bekerja	ms	ATTESTED_IN:P.U
 MY-GL-0248	workforce	overtime	加班	kerja lebih masa	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
 MY-GL-0249	workforce	annual leave	年假	cuti tahunan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
 MY-GL-0250	workforce	sick leave	病假	cuti sakit	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0251	environment	environmental impact assessment	环境影响评估	penilaian impak alam sekitar	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0252	environment	environmental permit	环境许可	permit alam sekitar	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0253	environment	dust	粉尘	habuk	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0254	environment	noise	噪声	kebisingan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0255	environment	drainage	排水	perparitan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0256	environment	discharge	排放	pelepasan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0257	environment	complaint	投诉	aduan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0258	environment	wastewater	污水	air sisa	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0259	engineering	drawing revision	图纸版次	semakan lukisan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0260	engineering	title block	图签	blok tajuk	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+MY-GL-0261	quality	corrective action	纠正措施	tindakan pembetulan	ms	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED

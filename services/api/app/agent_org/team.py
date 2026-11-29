@@ -39,6 +39,16 @@ TRIGGERS: list[tuple[str, tuple[str, ...], dict]] = [
      bi("the case affects asset handover or maintenance", "案例影响资产移交或维护")),
     ("construction", ("work package", "crew", "sequence", "工作包", "班组", "施工顺序"),
      bi("the case changes site execution", "案例影响现场施工安排")),
+    ("drawing_qto", ("drawing", "revision", "title block", "dimension", "ffl", "floor level", "takeoff", "schedule of", "quantit",
+                     "图纸", "版次", "图签", "尺寸", "标高", "明细表", "工程量计算"),
+     bi("the case refers to drawings or a quantity takeoff", "案例涉及图纸或工程量计算")),
+    ("corrective_action", ("ncr-", "ncr ", "safety ncr", "corrective action", "rectification", "reinspection", "re-inspection",
+                           "整改", "不符合项", "复检"),
+     bi("the case concerns a corrective action or its closure", "案例涉及整改任务或整改闭环")),
+    ("environment_stakeholder", ("environment", "dust", "noise", "drainage", "discharge", "complaint", "eia", "amdal",
+                                 "wastewater", "waste water", "waste-water", "emission", "odour", "odor", "pollution",
+                                 "粉尘", "噪声", "排水", "投诉", "环评", "环境", "污水", "排放"),
+     bi("the case involves environmental conditions or stakeholder correspondence", "案例涉及环境条款或利益相关方函件")),
 ]
 
 

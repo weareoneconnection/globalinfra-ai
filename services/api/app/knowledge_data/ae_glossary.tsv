@@ -185,3 +185,15 @@ AE-GL-0183	workforce	experience certificate	工作经历证明	شهادة خبر
 AE-GL-0184	workforce	work licence	工作执照	رخصة العمل	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
 AE-GL-0185	workforce	periodic medical examination	定期体检	الفحص الطبي الدوري	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
 AE-GL-0186	workforce	non-national workers	外籍员工	غير المواطنين	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0187	environment	environmental impact assessment	环境影响评估	تقييم الأثر البيئي	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0188	environment	environmental permit	环境许可	تصريح بيئي	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0189	environment	dust	粉尘	الغبار	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0190	environment	noise	噪声	الضوضاء	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0191	environment	drainage	排水	الصرف	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0192	environment	discharge	排放	التصريف	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0193	environment	complaint	投诉	شكوى	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0194	environment	wastewater	污水	مياه الصرف الصحي	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0195	engineering	drawing revision	图纸版次	مراجعة المخطط	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0196	engineering	title block	图签	خانة بيانات المخطط	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0197	quality	corrective action	纠正措施	إجراء تصحيحي	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
+AE-GL-0198	quality	non-conformance report	不符合报告	تقرير عدم المطابقة	ar	TEAM_COMPILED	NATIVE_REVIEW_REQUIRED
