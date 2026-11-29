@@ -178,6 +178,42 @@ SPECS: dict[str, dict] = {
         actions=(_action("Record the risk in the register with an owner and mitigation", "将风险登记入册并指定负责人与缓解措施", "Risk Manager", "风险经理"),),
         gap=None,
     ),
+    "drawing_qto": dict(
+        focus=bi("drawing review and quantity takeoff", "图纸会审与工程量计算"),
+        terms="drawing revision title block dimension chain level schedule room quantity takeoff bill of quantities 图纸 版次 图签 尺寸 标高 明细表 房间 工程量",
+        tools=("drawing.review", "drawing.takeoff", "knowledge.search"),
+        actions=(
+            _action("Engineer confirms each flagged drawing issue and re-issues the drawing where needed before any quantity is used", "工程师逐项确认图纸会审问题，必要时重新出图，之后方可使用工程量", "Lead Engineer", "主任工程师"),
+            _action("Quantity surveyor checks each blocked takeoff line against confirmed inputs before tender use", "造价工程师在招标使用前，对阻塞的工程量行逐项核对已确认输入", "Quantity Surveyor", "造价工程师"),
+        ),
+        gap=bi("Which drawing number and revision does this request refer to, and has that drawing been uploaded?", "该请求涉及哪个图号与版次？该图纸是否已上传？"),
+    ),
+    "corrective_action": dict(
+        focus=bi("corrective-action closure", "整改闭环"),
+        terms="corrective action ncr sir safety ncr rectification requirement evidence reinspection recurrence overdue 整改 不符合项 安全 复检 复发 超期 证据",
+        tools=("rectification.gaps", "knowledge.search"),
+        actions=(
+            _action("Compare the after-photos and descriptions with each requirement item and return any gap to the responsible party", "逐条对照整改后照片与说明，将缺口退回责任方", "QA/QC Manager", "质量经理"),
+            _action("Check the NCR, SIR or safety NCR history for recurrence before any closure is proposed", "提出关闭前，核对 NCR、SIR 或安全 NCR 历史以检查复发", "QA/QC Manager", "质量经理"),
+        ),
+        gap=bi("Which corrective-action task (NCR, SIR or safety NCR number) and which requirement text does this refer to?", "涉及哪个整改任务（NCR、SIR 或安全 NCR 编号）及哪一条整改要求？"),
+    ),
+    "environment_stakeholder": dict(
+        focus=bi("environmental permits, nuisance and stakeholder correspondence", "环境许可、扰民与利益相关方函件"),
+        terms="environment environmental permit eia dust noise vibration drainage discharge effluent community complaint government letter notice 环境 许可 环评 粉尘 噪声 排水 排放 社区 投诉 政府 函件",
+        tools=("knowledge.search", "permit.gates", "environment.facts"),
+        actions=(
+            _action("Log the complaint or letter, reply within its deadline citing the permit condition it relies on, and escalate to the environment manager", "登记投诉或函件，在时限内引用相关许可条件答复，并升级至环境经理", "Environment Manager", "环境经理"),
+            _action("Check dust, noise and drainage monitoring records against the permit limits before replying", "答复前将粉尘、噪声、排水监测记录与许可限值逐项核对", "Environment Manager", "环境经理"),
+        ),
+        gap=bi("Which permit condition, monitoring record or complaint reference applies, and what is the response deadline?", "适用哪一条许可条件、监测记录或投诉编号？答复时限是什么时候？"),
+        country=dict(
+            MY="Environmental Quality Act 1974 EIA order DOE noise guideline effluent",
+            ID="UU 32/2009 PPLH AMDAL PP 22/2021 baku mutu limbah",
+            SA="environment law permit MEWA emissions",
+            AE="Federal Law 24 1999 environment permit EIAD",
+        ),
+    ),
     "planning": dict(focus=bi("schedule and response plan", "进度与响应计划"), terms="schedule critical path delay recovery programme 进度 关键路径 延误 恢复 计划", tools=("schedule.impact", "project.status")),
     "localization": dict(focus=bi("bilingual terminology", "双语术语"), terms="", tools=("terminology.lock",)),
     "verification": dict(focus=bi("evidence verification", "证据核验"), terms="", tools=("evidence.verify",)),

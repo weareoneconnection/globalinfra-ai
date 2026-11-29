@@ -20,6 +20,9 @@ from .cards import AgentCard
 from .tools import CONFIDENT_RELEVANCE, ToolResult
 
 STATUSES = ("SUPPORTED", "GAP", "NEEDS_INPUT")
+# Tools that read a project record (a drawing, a corrective-action task). When the
+# record is absent they report a missing-evidence gap rather than failing silently.
+RECORD_TOOLS = ("drawing.review", "drawing.takeoff", "rectification.gaps", "environment.facts")
 
 
 def _norm(ref: str) -> str:
@@ -48,6 +51,10 @@ def deterministic_finding(card: AgentCard, results: list[ToolResult], answers: l
     refs = [doc.source_ref for _, doc in hits]
     focus = card.focus
     blocking = [r for r in results if r.tool == "cost.estimate" and not r.ok]
+    # Record tools with nothing to read (no uploaded drawing, no linked task, no stated
+    # approval number) do not block a source-backed conclusion; the missing record is
+    # listed as an evidence gap on the finding.
+    missing_records = [r for r in results if r.tool in RECORD_TOOLS and not r.ok]
     context_notes = [r.summary for r in results if r.tool != "knowledge.search" and r.ok]
     if hits and hits[0][0] >= CONFIDENT_RELEVANCE and not blocking:
         top_score, top_doc = hits[0]
@@ -57,7 +64,10 @@ def deterministic_finding(card: AgentCard, results: list[ToolResult], answers: l
             f"针对{focus['zh']}核查了 {len(hits)} 条证据；首要引用 {top_doc.source_ref} ——"
             f"“{top_doc.summary.get('zh', '')}”（相关度 {top_score:.2f}）。",
         )
-        status, gaps, questions = "SUPPORTED", [], []
+        status = "SUPPORTED"
+        # Listed as evidence gaps on the finding; they do not raise a question to the team.
+        gaps = [bi(f"Missing record: {r.summary['en']}", f"缺少记录：{r.summary['zh']}") for r in missing_records]
+        questions = []
         confidence = round(min(0.97, 0.6 + top_score), 3)
     else:
         if blocking:

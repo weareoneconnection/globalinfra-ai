@@ -222,6 +222,162 @@ def cost_estimate(ctx: ToolContext, card: AgentCard) -> ToolResult:
     return ToolResult("cost.estimate", True, output, bi(f"Stated: {stated}; {budget_en}.", f"来函写明：{stated}；{budget_zh}。"))
 
 
+# --- expert tools (drawing review / takeoff, corrective-action gaps) ------------
+# These reuse the platform's own engines. Nothing here recomputes a check or a
+# quantity: drawing_review.review / drawing_takeoff.compute_takeoff run through
+# drawing_review_api.build_review / build_takeoff, and the rectification gap
+# hints come from rectification.compute_gaps. The tools only select the record
+# and summarise the engine output for the agent.
+
+_DRAWING_NO = re.compile(r"\bPD(?:[/_][A-Z0-9-]{1,24}){5,10}\b", re.IGNORECASE)
+
+
+def _norm_drawing_no(value: str | None) -> str:
+    return re.sub(r"\s+", "", (value or "")).replace("_", "/").upper()
+
+
+def _referenced_drawing(ctx: ToolContext):
+    """The uploaded drawing (same tenant and project) whose number the case cites, if any."""
+    from ..models import DrawingDocument
+
+    if ctx.project is None:
+        return None, []
+    documents = list(ctx.db.scalars(select(DrawingDocument).where(
+        DrawingDocument.organization_id == ctx.case.organization_id,
+        DrawingDocument.project_id == ctx.project.id,
+    )))
+    cited = {_norm_drawing_no(match) for match in _DRAWING_NO.findall(ctx.text)}
+    cited |= {_norm_drawing_no(m) for m in re.findall(r"\b\d{3,}[A-Z]?-[A-Z0-9-]+\b", ctx.text, re.IGNORECASE)}
+    matched = [d for d in documents if d.drawing_number and _norm_drawing_no(d.drawing_number) in cited]
+    return (matched[0] if matched else None), [d.drawing_number for d in documents if d.drawing_number]
+
+
+def drawing_review_check(ctx: ToolContext, card: AgentCard) -> ToolResult:
+    from ..drawing_review_api import build_review
+
+    document, known = _referenced_drawing(ctx)
+    if document is None:
+        return ToolResult("drawing.review", False, {"reason": "no_uploaded_drawing", "project_drawing_numbers": known[:20]},
+                          bi("No uploaded drawing in this project matches a drawing number cited in the case; the review is a gap until the drawing is uploaded.",
+                             "案例引用的图号在本项目中没有已上传的图纸，在图纸上传前记为证据缺口。"))
+    review = build_review(ctx.db, document, None, include_rfi_drafts=False)  # principal is used only for revision comparison
+    issues = [{"id": i["id"], "category": i["category"], "severity": i["severity"], "title": i["title"],
+               "title_zh": i["title_zh"], "finding": i["finding"], "finding_zh": i["finding_zh"],
+               "evidence_count": len(i.get("evidence") or [])} for i in review["issues"][:8]]
+    checks = {c["check"]: c["status"] for c in review["checks"]}
+    output = {"drawing_id": review["drawing_id"], "drawing_number": review["drawing_number"], "revision": review["revision"],
+              "source_sha256": review["source_sha256"], "review_version": review["review_version"],
+              "checks": checks, "issue_count": review["summary"]["issue_count"], "issues": issues, "state": review["state"]}
+    refs = review["drawing_number"] or review["drawing_id"]
+    return ToolResult("drawing.review", True, output, bi(
+        f"Automated review of {refs} rev {review['revision'] or '-'}: {review['summary']['issue_count']} issue(s) flagged for engineer review; "
+        f"draft only, not a conformance result.",
+        f"对 {refs} 版次 {review['revision'] or '-'} 的自动会审：标记 {review['summary']['issue_count']} 项供工程师复核；仅为草稿，不是符合性结论。",
+    ))
+
+
+def drawing_takeoff_check(ctx: ToolContext, card: AgentCard) -> ToolResult:
+    from ..drawing_review_api import build_takeoff
+
+    document, known = _referenced_drawing(ctx)
+    if document is None:
+        return ToolResult("drawing.takeoff", False, {"reason": "no_uploaded_drawing", "project_drawing_numbers": known[:20]},
+                          bi("No uploaded drawing matches the case, so no takeoff can be shown.",
+                             "案例中没有对应已上传的图纸，无法展示工程量计算。"))
+    takeoff = build_takeoff(ctx.db, document)
+    blocked = [{"item": line["item"], "description": line["description"], "unit": line["unit"], "blocked_reason": line["blocked_reason"]}
+               for line in takeoff["lines"] if line["status"] == "BLOCKED"][:10]
+    output = {"drawing_id": takeoff["drawing_id"], "drawing_number": takeoff["drawing_number"], "revision": takeoff["revision"],
+              "takeoff_version": takeoff["takeoff_version"], "summary": takeoff["summary"],
+              "confirmed_inputs": takeoff["confirmed_inputs"], "blocked": blocked}
+    return ToolResult("drawing.takeoff", takeoff["summary"]["computed"] > 0, output, bi(
+        f"Draft takeoff for {takeoff['drawing_number'] or takeoff['drawing_id']}: {takeoff['summary']['computed']} line(s) computed, "
+        f"{takeoff['summary']['blocked']} blocked by unconfirmed inputs; not for tender without QS check.",
+        f"{takeoff['drawing_number'] or takeoff['drawing_id']} 工程量草稿：{takeoff['summary']['computed']} 行已计算，"
+        f"{takeoff['summary']['blocked']} 行因输入未经确认而阻塞；未经造价复核不得用于招标。",
+    ))
+
+
+def rectification_gaps(ctx: ToolContext, card: AgentCard) -> ToolResult:
+    from ..models import RectificationTask, utc_now
+    from ..rectification import RECURRENCE_WINDOW, compute_gaps, days_overdue, escalation_for, evidence_rows
+
+    tasks = list(ctx.db.scalars(select(RectificationTask).where(
+        RectificationTask.case_id == ctx.case.id,
+        RectificationTask.organization_id == ctx.case.organization_id,
+    ).order_by(RectificationTask.created_at)))
+    if not tasks:
+        return ToolResult("rectification.gaps", False, {"tasks": []}, bi(
+            "No corrective-action task is linked to this case, so the requirements cannot be checked against evidence.",
+            "本案例未关联整改任务，无法将整改要求与证据比对。"))
+    now = utc_now()
+    rows_out = []
+    for task in tasks:
+        result, gaps, items = compute_gaps(task, evidence_rows(ctx.db, task.id))
+        overdue = days_overdue(task, now)
+        escalation = escalation_for(overdue)
+        window_start = task.created_at - RECURRENCE_WINDOW
+        siblings = []
+        if task.issue_key:
+            siblings = [t.id for t in ctx.db.scalars(select(RectificationTask).where(
+                RectificationTask.organization_id == task.organization_id,
+                RectificationTask.issue_key == task.issue_key,
+                RectificationTask.id != task.id,
+                RectificationTask.created_at >= window_start,
+            ))]
+        recurrence = sorted({*(siblings), *([task.recurrence_of] if task.recurrence_of else [])})
+        rows_out.append({
+            "task_id": task.id, "source_kind": task.source_kind, "source_ref": task.source_ref, "status": task.status,
+            "requirement_count": len(task.requirement_items or []),
+            "requirements_addressed_in_descriptions": sum(1 for item in items if item["addressed_in_descriptions"]),
+            "gap_codes": sorted({g["code"] for g in gaps}), "gap_check_result": result,
+            "days_overdue": overdue, "escalation_role": escalation[1] if escalation else None,
+            "recurrence_task_ids": recurrence,
+        })
+    gaps_total = sum(len(r["gap_codes"]) for r in rows_out)
+    overdue_total = sum(1 for r in rows_out if r["days_overdue"] > 0)
+    recurring = sum(1 for r in rows_out if r["recurrence_task_ids"])
+    return ToolResult("rectification.gaps", True, {"tasks": rows_out}, bi(
+        f"{len(rows_out)} corrective-action task(s): {gaps_total} evidence-gap hint(s), {overdue_total} overdue, {recurring} with a recurrence link. Hints only, not a pass or fail.",
+        f"{len(rows_out)} 个整改任务：{gaps_total} 条证据缺口提示，{overdue_total} 个超期，{recurring} 个存在复发关联。仅为提示，不是合格或不合格结论。",
+    ))
+
+
+_LOCATION_RE = re.compile(r"\bCH\s?\d+\+\d+|\b(?:station|pier|chainage|plot|zone|level)\s*[A-Z]?\d*\b|\b[SP]\d{1,3}\b", re.IGNORECASE)
+_REFERENCE_RE = re.compile(r"\b[A-Za-z]{2,}[-/][A-Za-z0-9/_-]*\d[A-Za-z0-9/_-]*")
+_APPROVAL_RE = re.compile(r"(?:permit|approval|licen[cs]e|amdal|ukl|eia|sppl)[^\n]{0,40}\d", re.IGNORECASE)
+_MONITORING_RE = re.compile(r"monitor|reading|measurement|test record|log sheet", re.IGNORECASE)
+
+
+def environment_facts(ctx: ToolContext, card: AgentCard) -> ToolResult:
+    """Presence check of the facts an environmental reply needs, read from the case text.
+
+    This is a presence check, not verification: it shows which facts the case text
+    does not state, so the agent can ask for them. It never judges compliance.
+    """
+    text = ctx.text
+    checks = {
+        "location": bool(_LOCATION_RE.search(text)),
+        "reference_number": bool(_REFERENCE_RE.search(text)),
+        "approval_reference": bool(_APPROVAL_RE.search(text)),
+        "monitoring_record": bool(_MONITORING_RE.search(text)),
+    }
+    labels = {
+        "location": ("site location or chainage", "现场位置或里程"),
+        "reference_number": ("letter or complaint reference number", "函件或投诉编号"),
+        "approval_reference": ("permit or approval document number", "许可或批文编号"),
+        "monitoring_record": ("monitoring record", "监测记录"),
+    }
+    missing = [key for key, present in checks.items() if not present]
+    output = {"present": [k for k, v in checks.items() if v], "missing": missing}
+    if not missing:
+        return ToolResult("environment.facts", True, output, bi("The case text states the location, reference, approval and monitoring facts.",
+                                                              "案例文本已写明位置、编号、批文及监测信息。"))
+    en = ", ".join(labels[k][0] for k in missing)
+    zh = "、".join(labels[k][1] for k in missing)
+    return ToolResult("environment.facts", False, output, bi(f"The case text does not state: {en}.", f"案例文本未写明：{zh}。"))
+
+
 TOOLS = {
     "knowledge.search": knowledge_search,
     "case.precedents": case_precedents,
@@ -230,4 +386,8 @@ TOOLS = {
     "permit.gates": permit_gates,
     "schedule.impact": schedule_impact,
     "cost.estimate": cost_estimate,
+    "drawing.review": drawing_review_check,
+    "drawing.takeoff": drawing_takeoff_check,
+    "rectification.gaps": rectification_gaps,
+    "environment.facts": environment_facts,
 }
