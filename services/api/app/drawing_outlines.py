@@ -236,7 +236,8 @@ def extend_dangling(segments: list[Segment], passes: int = 2) -> list[Segment]:
         h_coords = [line[0] for line in horizontal]
         v_coords = [line[0] for line in vertical]
 
-        def first_hit(end: Point, direction: int, axis: str, number: int):
+        def first_hit(end: Point, direction: int, axis: str, number: int,
+                      horizontal=horizontal, vertical=vertical, h_coords=h_coords, v_coords=v_coords):
             # Moving along x for a horizontal wall: crossing walls are vertical.
             along, across = (0, 1) if axis == "h" else (1, 0)
             crossing, crossing_coords = (vertical, v_coords) if axis == "h" else (horizontal, h_coords)
