@@ -242,7 +242,43 @@ def build_plan(team: list[str], findings: dict[str, dict], open_questions: list[
     return steps
 
 
+# Share of specialist findings that must be evidence-backed for a PASSED run.
+PASS_RATIO = 0.75
+VERIFICATION_STATUSES = ("PASSED", "PARTIAL", "FAILED")
+
+
+def conflict_sides(issue: dict, findings: dict[str, dict]) -> list[dict]:
+    """Each agent's position on a conflict, with the evidence it rests on, for side-by-side display."""
+    return [{"agent_id": agent_id, "name": CARDS[agent_id].name, "status": findings[agent_id]["status"],
+             "claim": findings[agent_id]["claim"], "evidence_refs": list(findings[agent_id].get("evidence_refs", [])),
+             "gaps": list(findings[agent_id].get("gaps", []))}
+            for agent_id in issue["agents"] if agent_id in findings]
+
+
+def pending_materials(team: list[str], findings: dict[str, dict], candidates: dict[str, list[str]]) -> list[dict]:
+    """What is still missing for every agent that could not conclude after the second search."""
+    rows = []
+    for agent_id in team:
+        finding = findings[agent_id]
+        if finding["status"] == "SUPPORTED":
+            continue
+        items = list(finding.get("gaps", [])) + list(finding.get("questions", []))
+        if not items and CARDS[agent_id].gap_question:
+            items = [CARDS[agent_id].gap_question]
+        rows.append({"agent_id": agent_id, "name": CARDS[agent_id].name, "status": finding["status"], "items": items,
+                     "candidate_sources": candidates.get(agent_id, [])})
+    return rows
+
+
 def verify(team: list[str], findings: dict[str, dict], plan: list[dict], unresolved: list[dict]) -> dict:
+    """Three-state verification.
+
+    PASSED: every check holds, no conflict is left open and at least
+    ``PASS_RATIO`` of the specialist findings are evidence-backed.
+    PARTIAL: checks hold and some findings are evidence-backed, but agents
+    abstained or a conflict went to a human decision.
+    FAILED: a check failed, or no specialist reached an evidence-backed finding.
+    """
     checks = []
     for agent_id in team:
         f = findings[agent_id]
@@ -253,13 +289,33 @@ def verify(team: list[str], findings: dict[str, dict], plan: list[dict], unresol
     traceable = all(step["source"] for step in plan)
     checks.append({"check": "plan:traceable", "passed": traceable,
                    "detail": bi("every plan step traces to a finding, question or governance gate", "每个计划步骤都可追溯到结论、问题或治理关卡")})
-    checks.append({"check": "issues:escalated", "passed": True,
-                   "detail": bi(f"{len(unresolved)} unresolved issue(s) left for a human decision", f"{len(unresolved)} 个未解决问题已交由人工决定")})
+    decided = {step["source"] for step in plan}
+    escalated = all(f"issue:{'+'.join(issue['agents'])}" in decided for issue in unresolved)
+    checks.append({"check": "issues:escalated", "passed": escalated,
+                   "detail": bi(f"{len(unresolved)} unresolved issue(s) left for a human decision" if escalated
+                                else "an unresolved issue has no human decision step in the plan",
+                                f"{len(unresolved)} 个未解决问题已交由人工决定" if escalated else "存在未解决问题未进入人工决定步骤")})
     total = len(team)
     supported = [a for a in team if findings[a]["status"] == "SUPPORTED"]
     cited = [a for a in team if findings[a]["retrieved_refs"]]
+    ratio = round(len(supported) / total, 3) if total else 0.0
+    checks_ok = all(c["passed"] for c in checks)
+    if not checks_ok or not supported:
+        status = "FAILED"
+    elif unresolved or ratio < PASS_RATIO:
+        status = "PARTIAL"
+    else:
+        status = "PASSED"
+    reasons = {
+        "PASSED": bi(f"{len(supported)}/{total} findings evidence-backed, no open conflict.", f"{len(supported)}/{total} 项结论有证据支撑，无未决冲突。"),
+        "PARTIAL": bi(f"{len(supported)}/{total} findings evidence-backed; {total - len(supported)} abstained and {len(unresolved)} conflict(s) went to a human.",
+                      f"{len(supported)}/{total} 项结论有证据支撑；{total - len(supported)} 个智能体弃权，{len(unresolved)} 个冲突转人工。"),
+        "FAILED": bi("A verification check failed." if not checks_ok else "No specialist reached an evidence-backed finding.",
+                     "有核验项未通过。" if not checks_ok else "没有任何专业智能体给出有证据支撑的结论。"),
+    }
     return {
-        "checks": checks, "passed": all(c["passed"] for c in checks),
+        "status": status, "reason": reasons[status], "evidence_ratio": ratio, "pass_ratio": PASS_RATIO,
+        "checks": checks, "passed": status == "PASSED",
         "citation_score": round(len(cited) / total, 3) if total else 0.0,
         "consistency_score": round(len(supported) / total, 3) if total else 0.0,
         "supported": supported, "confident_threshold": CONFIDENT_RELEVANCE,

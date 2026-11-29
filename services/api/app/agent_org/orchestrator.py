@@ -1,7 +1,8 @@
 """Runs one case through the agent organization.
 
-assemble team -> round 1 (tools + findings) -> coordinate -> round 2 follow-ups
--> plan -> verify. Every step is recorded as an AgentTrace. Model calls are
+assemble team (core, cited entities, keywords) -> round 1 (tools + findings)
+-> coordinate -> round 2 (follow-ups on conflicts, a second search for every
+agent that abstained) -> plan -> three-state verification. Every step is recorded as an AgentTrace. Model calls are
 capped per case; with no model configured every step runs on deterministic
 rules, so offline and CI behaviour stays reproducible.
 """
@@ -22,10 +23,10 @@ from ..llm import LLMError, _route_order
 from ..models import AgentTrace, Case, CaseInput, IntakeSubmission, Project
 from ..retrieval import tokenize
 from .cards import CARDS
-from .coordination import build_plan, consolidate, detect_issues, model_issues, raw_actions, verify
+from .coordination import build_plan, conflict_sides, consolidate, detect_issues, model_issues, pending_materials, raw_actions, verify
 from .findings import deterministic_finding, model_finding
-from .team import Member, model_additions, rule_team
-from .tools import TOOLS, ToolContext, ToolResult
+from .team import Member, entities, model_additions, rule_team
+from .tools import TOOLS, ToolContext, ToolResult, knowledge_research
 
 MAX_MODEL_CALLS = 9
 # Local gateways serve one request at a time; queueing many calls there only
@@ -62,6 +63,7 @@ class OrgResult:
     questions: list[dict]
     model_calls: int
     traces: list[AgentTrace] = field(default_factory=list)
+    pending: list[dict] = field(default_factory=list)
 
     @property
     def team_ids(self) -> list[str]:
@@ -124,6 +126,22 @@ async def _specialist(ctx: ToolContext, agent_id: str, llm: Budget, route, sensi
     return results, finding, max(1, round((perf_counter() - started) * 1000))
 
 
+async def _research(ctx: ToolContext, agent_id: str, round1: list[ToolResult], entity_terms: str, llm: Budget,
+                    route, sensitivity) -> tuple[list[ToolResult], dict | None, int]:
+    """Second search for an agent that abstained; only a model may turn it into a finding."""
+    started = perf_counter()
+    seen = {doc.source_ref for r in round1 if r.tool == "knowledge.search" for _, doc in r.hits}
+    results = [r for r in round1 if r.tool != "knowledge.search"] + [knowledge_research(ctx, CARDS[agent_id], entity_terms, seen)]
+    finding = None
+    if llm.enabled:
+        async with llm.slots:
+            finding = await model_finding(CARDS[agent_id], results, ctx.full_text, ctx.answers,
+                                          "Your first search found no governing source. These are new sources from a second "
+                                          "search with different terms; conclude only if one of them governs this case.",
+                                          llm, route, sensitivity)
+    return results, finding, max(1, round((perf_counter() - started) * 1000))
+
+
 async def run_organization(db: Session, case: Case, project: Project | None, base_query: str, llm_enabled: bool,
                            route: str | None, sensitivity: str, core_map: dict, default_team: list[str]) -> OrgResult:
     run_id = uuid.uuid4().hex[:12].upper()
@@ -179,11 +197,35 @@ async def run_organization(db: Session, case: Case, project: Project | None, bas
         for issue in issues:
             if issue["type"] == "conflict":
                 follow_ups.setdefault(issue["follow_up"], issue)
-    round2 = await asyncio.gather(*[
-        _specialist(ctx, agent_id, llm, route, sensitivity, follow_up=issue["topic"]["en"], extra_query=issue.get("query", ""),
-                    rules_fallback=False)  # only a model can resolve a follow-up; never re-rank with rules
-        for agent_id, issue in follow_ups.items()
-    ])
+    # Every agent that abstained (and is not already following up a conflict)
+    # searches once more with different terms. Without a model the new
+    # sources are only listed as candidates for a person to check.
+    abstained = [a for a in ids if findings[a]["status"] != "SUPPORTED" and a not in follow_ups]
+    entity_terms = " ".join(hit["entity"] for hit in entities(ctx.full_text))
+    round2, researched = await asyncio.gather(
+        asyncio.gather(*[
+            _specialist(ctx, agent_id, llm, route, sensitivity, follow_up=issue["topic"]["en"], extra_query=issue.get("query", ""),
+                        rules_fallback=False)  # only a model can resolve a follow-up; never re-rank with rules
+            for agent_id, issue in follow_ups.items()
+        ]),
+        asyncio.gather(*[_research(ctx, a, results[a], entity_terms, llm, route, sensitivity) for a in abstained]),
+    )
+    candidates: dict[str, list[str]] = {}
+    recovered = []
+    for agent_id, (res, finding, ms) in zip(abstained, researched):
+        search = next(r for r in res if r.tool == "knowledge.search")
+        adopted = bool(finding and finding["status"] == "SUPPORTED")
+        if adopted:
+            findings[agent_id], results[agent_id] = finding, res
+            recovered.append(agent_id)
+        else:
+            candidates[agent_id] = [doc.source_ref for _, doc in search.hits]
+        output = {**(finding or {"agent_id": agent_id, "status": findings[agent_id]["status"], "method": "rules"}),
+                  "second_search": True, "adopted": adopted, "candidate_sources": candidates.get(agent_id, [])}
+        traces.append(AgentTrace(case_id=case.id, run_id=run_id, kind="specialist", agent_id=agent_id, round=2,
+                                 status=output["status"], rationale=bi("second search after abstaining", "弃权后换检索词二次检索"),
+                                 tool_calls=[r.record() for r in res], output=output, method=output.get("method", "rules"),
+                                 duration_ms=ms))
     resolved = []
     for (agent_id, issue), (res, finding, ms) in zip(follow_ups.items(), round2):
         if finding is None:  # model unavailable: the round-1 finding stands
@@ -196,9 +238,14 @@ async def run_organization(db: Session, case: Case, project: Project | None, bas
                                  status=finding["status"], rationale=issue["topic"], tool_calls=[r.record() for r in res],
                                  output={**finding, "adopted": improved}, method=finding["method"], duration_ms=ms))
     unresolved = [i for i in issues if i["follow_up"] not in resolved and i["type"] == "conflict"]
+    for issue in issues:
+        if issue["type"] == "conflict":
+            issue["sides"] = conflict_sides(issue, findings)
+    pending = pending_materials(ids, findings, candidates)
     traces.append(AgentTrace(case_id=case.id, run_id=run_id, kind="coordinator", agent_id="coordinator", round=2,
                              status="ESCALATED" if unresolved else "COMPLETED",
-                             output={"issues": issues, "resolved_by_follow_up": resolved, "unresolved": unresolved},
+                             output={"issues": issues, "resolved_by_follow_up": resolved, "unresolved": unresolved,
+                                     "recovered_by_second_search": recovered, "pending": pending},
                              method="llm" if any(i.get("method") == "llm" for i in issues) else "rules",
                              duration_ms=max(1, round((perf_counter() - started) * 1000))))
 
@@ -217,8 +264,8 @@ async def run_organization(db: Session, case: Case, project: Project | None, bas
     verification["model_calls"] = llm.used
     traces.append(AgentTrace(case_id=case.id, run_id=run_id, kind="planner", agent_id="planning", round=3, output={"steps": plan}))
     traces.append(AgentTrace(case_id=case.id, run_id=run_id, kind="verifier", agent_id="verification", round=3,
-                             status="PASSED" if verification["passed"] else "FAILED", output=verification))
-    return OrgResult(run_id, team, findings, results, issues, unresolved, plan, verification, questions, llm.used, traces)
+                             status=verification["status"], output=verification))
+    return OrgResult(run_id, team, findings, results, issues, unresolved, plan, verification, questions, llm.used, traces, pending)
 
 
 def persist(db: Session, case_id: str, org: OrgResult) -> list[CaseInput]:

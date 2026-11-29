@@ -687,6 +687,10 @@
 :root[data-theme="light"] .assistant-questions{border:1px solid rgba(146,89,0,.3);background:rgba(146,89,0,.05)}
 :root[data-theme="light"] .assistant-question-row input{background:rgba(240,240,240,.2)}
 :root[data-theme="light"] .assistant-unresolved ul{color:#593c00}
+:root[data-theme="light"] .assistant-member-source.entity{color:#573000}
+:root[data-theme="light"] .assistant-member-actions input{background:rgba(240,240,240,.2)}
+:root[data-theme="light"] .assistant-conflict>p{color:#593c00}
+:root[data-theme="light"] .assistant-conflict-sides>div{border:1px solid rgba(146,89,0,.3)}
 :root[data-theme="light"] .assistant-error{color:#610000}
 :root[data-theme="light"] .assistant-bar{background:rgba(55,94,110,.15)}
 :root[data-theme="light"] .assistant-bar i{background:linear-gradient(90deg,#0989a6,#2349b3)}

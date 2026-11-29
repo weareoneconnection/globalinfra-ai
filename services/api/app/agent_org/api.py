@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -55,6 +56,20 @@ def _final_findings(traces: list[AgentTrace]) -> dict[str, AgentTrace]:
     return best
 
 
+def _run_status(verification: dict | None) -> str | None:
+    """Three-state verification; runs recorded before 3.0 only carry ``passed``."""
+    if not verification:
+        return None
+    return verification.get("status") or ("PASSED" if verification.get("passed") else "FAILED")
+
+
+def _latest_reviews(db: Session, run_ids: list[str]) -> dict[tuple[str, str], AgentTrace]:
+    latest: dict[tuple[str, str], AgentTrace] = {}
+    for trace in db.scalars(select(AgentTrace).where(AgentTrace.kind == "review", AgentTrace.run_id.in_(run_ids or [""])).order_by(AgentTrace.id)):
+        latest[(trace.run_id, trace.agent_id)] = trace
+    return latest
+
+
 @router.get("/cases/{case_id}/agent-run")
 def case_agent_run(case_id: str, principal: Principal = Depends(get_principal), db: Session = Depends(get_db), lang: str = Depends(get_lang)):
     _require_case_scope(db, principal, case_id)
@@ -63,6 +78,8 @@ def case_agent_run(case_id: str, principal: Principal = Depends(get_principal), 
     by_kind = {t.kind: t for t in traces if t.kind != "specialist"}
     team = (by_kind.get("team").output or {}).get("team", []) if by_kind.get("team") else []
     final = _final_findings(traces)
+    reviews = _latest_reviews(db, [latest] if latest else [])
+    second = {t.agent_id: t.output or {} for t in traces if t.kind == "specialist" and (t.output or {}).get("second_search")}
     findings = []
     for member in team:
         trace = final.get(member["agent_id"])
@@ -75,6 +92,12 @@ def case_agent_run(case_id: str, principal: Principal = Depends(get_principal), 
             "gaps": out.get("gaps", []), "actions": out.get("actions", []), "questions": out.get("questions", []),
             "context": out.get("context", []), "method": out.get("method"), "tool_calls": trace.tool_calls,
             "duration_ms": trace.duration_ms,
+            "second_search": ({"adopted": second[member["agent_id"]].get("adopted", False),
+                               "candidate_sources": second[member["agent_id"]].get("candidate_sources", [])}
+                              if member["agent_id"] in second else None),
+            "review": ({"verdict": review.status, "note": (review.output or {}).get("note", ""),
+                        "reviewer": (review.output or {}).get("reviewer")}
+                       if (review := reviews.get((latest, member["agent_id"]))) else None),
         })
     coordinator = by_kind.get("coordinator")
     inputs = list(db.scalars(select(CaseInput).where(CaseInput.case_id == case_id).order_by(CaseInput.id)))
@@ -82,6 +105,8 @@ def case_agent_run(case_id: str, principal: Principal = Depends(get_principal), 
         "case_id": case_id, "run_id": traces[0].run_id if traces else None, "team": team, "findings": findings,
         "issues": (coordinator.output or {}).get("issues", []) if coordinator else [],
         "unresolved": (coordinator.output or {}).get("unresolved", []) if coordinator else [],
+        "pending": (coordinator.output or {}).get("pending", []) if coordinator else [],
+        "verification_status": _run_status(by_kind["verifier"].output if "verifier" in by_kind else None),
         "plan": (by_kind["planner"].output or {}).get("steps", []) if "planner" in by_kind else [],
         "verification": by_kind["verifier"].output if "verifier" in by_kind else None,
         "questions": [{"id": row.id, "agent_id": row.agent_id, "agent": CARDS[row.agent_id].name if row.agent_id in CARDS else row.agent_id,
@@ -119,6 +144,37 @@ async def answer_case_input(
     return localize({**result, "reanalyzed": True}, lang)
 
 
+class FindingReview(BaseModel):
+    verdict: Literal["CONFIRMED", "CORRECTED"]
+    note: str = Field(default="", max_length=2000)
+
+
+@router.post("/cases/{case_id}/findings/{agent_id}/review")
+def review_finding(
+    case_id: str, agent_id: str, payload: FindingReview,
+    principal: Principal = Depends(require_roles("engineer", "project_manager", "hse_manager")),
+    db: Session = Depends(get_db), lang: str = Depends(get_lang),
+):
+    """A person confirms or corrects one agent's finding on the latest run.
+
+    The review is a new trace row; the finding and earlier records are never
+    edited. Reviews feed the human-confirmed accuracy on the scorecards.
+    """
+    _require_case_scope(db, principal, case_id)
+    if payload.verdict == "CORRECTED" and not payload.note.strip():
+        raise HTTPException(422, "A correction needs a note saying what was wrong")
+    latest = db.scalar(select(AgentTrace.run_id).where(AgentTrace.case_id == case_id, AgentTrace.kind == "team").order_by(AgentTrace.id.desc()))
+    traces = list(db.scalars(select(AgentTrace).where(AgentTrace.run_id == latest, AgentTrace.kind == "specialist"))) if latest else []
+    finding = _final_findings(traces).get(agent_id)
+    if finding is None:
+        raise HTTPException(404, "No finding from this agent on the latest run")
+    db.add(AgentTrace(case_id=case_id, run_id=latest, kind="review", agent_id=agent_id, round=4, status=payload.verdict,
+                      output={"note": payload.note.strip(), "reviewer": principal.subject,
+                              "finding_status": (finding.output or {}).get("status"), "reviewed_at": utc_now().isoformat()}))
+    db.commit()
+    return localize({"case_id": case_id, "agent_id": agent_id, "run_id": latest, "verdict": payload.verdict}, lang)
+
+
 @router.get("/agents/scorecards")
 def agent_scorecards(principal: Principal = Depends(get_principal), db: Session = Depends(get_db), lang: str = Depends(get_lang)):
     stats = defaultdict(lambda: {"runs": 0, "supported": 0, "gap": 0, "needs_input": 0, "llm": 0, "duration": 0, "cases": set()})
@@ -136,6 +192,9 @@ def agent_scorecards(principal: Principal = Depends(get_principal), db: Session 
         s["llm"] += trace.method == "llm"
         s["duration"] += trace.duration_ms
         s["cases"].add(trace.case_id)
+    reviewed = defaultdict(lambda: {"confirmed": 0, "corrected": 0})
+    for (_, agent_id), review in _latest_reviews(db, list(latest_runs.values())).items():
+        reviewed[agent_id]["confirmed" if review.status == "CONFIRMED" else "corrected"] += 1
     rejected = {row.case_id for row in db.scalars(
         select(Approval).join(Case, Approval.case_id == Case.id).where(
             Approval.status == "REJECTED", *_case_scope(principal)
@@ -147,6 +206,8 @@ def agent_scorecards(principal: Principal = Depends(get_principal), db: Session 
             continue
         s = stats.get(agent_id)
         runs = s["runs"] if s else 0
+        r = reviewed.get(agent_id, {"confirmed": 0, "corrected": 0})
+        n_reviewed = r["confirmed"] + r["corrected"]
         cards.append({
             "agent_id": agent_id, "name": card.name, "group": card.group, "runs": runs,
             "supported_rate": round(s["supported"] / runs, 3) if runs else None,
@@ -155,6 +216,8 @@ def agent_scorecards(principal: Principal = Depends(get_principal), db: Session 
             "llm_share": round(s["llm"] / runs, 3) if runs else None,
             "avg_duration_ms": round(s["duration"] / runs) if runs else None,
             "rejected_cases": len(s["cases"] & rejected) if s else 0,
+            "reviewed": n_reviewed, "corrected": r["corrected"],
+            "human_accuracy": round(r["confirmed"] / n_reviewed, 3) if n_reviewed else None,
         })
     cards.sort(key=lambda c: -c["runs"])
     return localize(cards, lang)
@@ -176,6 +239,7 @@ def agent_runs(limit: int = Query(default=20, ge=1, le=100), principal: Principa
             "run_id": trace.run_id, "case_id": trace.case_id, "title": case.title if case else None,
             "team": (trace.output or {}).get("team", []), "created_at": trace.created_at.isoformat(),
             "passed": (verifier.output or {}).get("passed") if verifier else None,
+            "status": _run_status(verifier.output if verifier else None),
             "consistency_score": (verifier.output or {}).get("consistency_score") if verifier else None,
             "model_calls": (verifier.output or {}).get("model_calls") if verifier else None,
         })

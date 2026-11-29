@@ -2,10 +2,13 @@
 """Agent organization evaluation (deterministic, offline).
 
 Each synthetic case goes through intake and the agent organization. Checks:
-team composition (required members present, excluded members absent),
+team composition (required members present, excluded members absent, and
+members called by a cited entity marked as such),
 whether agents ask the project team for input and escalate unresolved
 conflicts when expected, plan traceability, and that every SUPPORTED finding
-cites evidence its own tools retrieved.
+cites evidence its own tools retrieved. Verification is three-state (3.0):
+a run with no evidence-backed finding must never be PASSED, and a run with
+an unresolved conflict must not be PASSED either.
 
 Escalation expectations (``expect_question`` / ``expect_unresolved``) are
 asserted only where the seeded knowledge base makes the outcome
@@ -32,11 +35,20 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 DATASET = API / "evals" / "agent_org.jsonl"
-GATE_THRESHOLDS = {"team_accuracy": 100.0, "escalation_accuracy": 100.0, "plan_traceability": 100.0, "grounded_findings": 100.0}
+# Supplementary 3.0 cases (cited entities). Kept apart so the versioned release
+# dataset, its digest and the published case total stay unchanged; they run
+# under the same gates and are reported as ``supplementary_cases``.
+SUPPLEMENT = API / "evals" / "agent_org_entities.jsonl"
+GATE_THRESHOLDS = {"team_accuracy": 100.0, "escalation_accuracy": 100.0, "plan_traceability": 100.0, "grounded_findings": 100.0,
+                   "entity_signal_accuracy": 100.0, "no_vacuous_pass": 100.0}
 
 
 def main() -> int:
-    rows = [json.loads(line) for line in DATASET.read_text(encoding="utf-8").splitlines() if line.strip()]
+    load = lambda path: [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]  # noqa: E731
+    rows = load(DATASET)
+    supplement = load(SUPPLEMENT)
+    release_ids = {row["id"] for row in rows}
+    rows = rows + supplement
     results = []
     with TestClient(app) as client:
         for row in rows:
@@ -44,6 +56,13 @@ def main() -> int:
             run = client.get(f"/cases/{body['case_id']}/agent-run").json()
             team = [m["agent_id"] for m in run["team"]]
             team_ok = all(a in team for a in row["team_includes"]) and not any(a in team for a in row["team_excludes"])
+            by_source = {m["agent_id"]: m["source"] for m in run["team"]}
+            entity_ok = all(by_source.get(a) == "entity" for a in row.get("expect_entity") or [])
+            status = run["verification_status"]
+            supported = sum(f["status"] == "SUPPORTED" for f in run["findings"])
+            vacuous = status == "PASSED" and (supported == 0 or bool(run["unresolved"]))
+            if row.get("expect_status"):
+                entity_ok &= status == row["expect_status"]
             escalation_ok = True
             if row["expect_question"] is not None:
                 escalation_ok &= bool(run["questions"]) == row["expect_question"]
@@ -57,20 +76,26 @@ def main() -> int:
                 for f in run["findings"]
             )
             results.append({"id": row["id"], "team": team, "team_ok": team_ok, "escalation_ok": escalation_ok,
+                            "entity_ok": entity_ok, "status": status, "vacuous_pass": vacuous,
+                            "pending": len(run["pending"]),
                             "traceable": traceable, "grounded": grounded,
                             "questions": len(run["questions"]), "unresolved": len(run["unresolved"])})
     n = len(results)
+    release_total = sum(r["id"] in release_ids for r in results)
     metrics = {
         "team_accuracy": round(100 * sum(r["team_ok"] for r in results) / n, 1),
         "escalation_accuracy": round(100 * sum(r["escalation_ok"] for r in results) / n, 1),
         "plan_traceability": round(100 * sum(r["traceable"] for r in results) / n, 1),
         "grounded_findings": round(100 * sum(r["grounded"] for r in results) / n, 1),
+        "entity_signal_accuracy": round(100 * sum(r["entity_ok"] for r in results) / n, 1),
+        "no_vacuous_pass": round(100 * sum(not r["vacuous_pass"] for r in results) / n, 1),
         "avg_team_size": round(sum(len(r["team"]) for r in results) / n, 2),
     }
     gates = {key: metrics[key] >= threshold for key, threshold in GATE_THRESHOLDS.items()}
     passed = all(gates.values())
-    print(json.dumps({"suite": "AGENT_ORGANIZATION", "total_cases": n, "status": "PASSED" if passed else "FAILED",
+    print(json.dumps({"suite": "AGENT_ORGANIZATION", "total_cases": release_total, "supplementary_cases": n - release_total, "status": "PASSED" if passed else "FAILED",
                       "metrics": metrics, "thresholds": GATE_THRESHOLDS,
+                      "verification_states": {s: sum(r["status"] == s for r in results) for s in ("PASSED", "PARTIAL", "FAILED")},
                       "gates": gates, "cases": results}, ensure_ascii=False, indent=2))
     return 0 if passed else 1
 

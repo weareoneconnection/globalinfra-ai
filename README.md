@@ -242,18 +242,20 @@ The generated IFC/glTF/3D Tiles/GeoJSON/WMS artifacts, BMS/SCADA readings and sc
 - **Component and location**: the Twin ID is picked from the project's components or scanned where the browser supports it; with location already permitted, the nearest project within 150 km is selected.
 - **Voice**: speech to text where the browser supports it; otherwise the recording is kept as an evidence attachment and is not transcribed.
 
-## Agent organization 2.0
+## Agent organization 3.0
 
 Every case is handled by a governed agent organization (`services/api/app/agent_org/`); every agent is advisory only:
 
 - **Agent cards**: each agent's scope, tools, evidence policy, escalation question and country-specific search terms are defined once and versioned (`GET /agents/cards`).
-- **Dynamic teams**: the core team for the case type plus specialists triggered by the letter (cost, claims, procurement, plant, commissioning, asset; at most 6), each with the reason it was selected; with a model configured, up to 2 more may be proposed from the registry.
+- **Dynamic teams**: the core team for the case type, then specialists called by an entity the case cites (an NCR or SIR number, an RFI, a drawing number, a contract clause, a variation order, an extension of time, an amount, a permit reference), then specialists triggered by keywords (at most 6), each with the reason it was selected; with a model configured, up to 2 more may be proposed from the registry.
 - **Real tools**: jurisdiction-filtered knowledge search, resolved similar cases, project status, twin element lookup, permit gates, schedule impact and cost estimate. Tools only read existing data and say so when data is missing.
 - **Structured findings**: claim, evidence, confidence, gaps, actions with an owner role and questions for people; a model citing a source its agent did not retrieve is downgraded to a gap.
-- **Coordination and escalation**: the coordinator detects dependency conflicts (e.g. a contractual position that depends on an unknown technical cause) and gaps; with a model it sends one targeted follow-up, otherwise it escalates to a human. Agent questions can be answered in the chat, which re-runs the analysis (`POST /cases/{id}/inputs`).
-- **Plan and verification**: every plan step traces to a finding, a question or a governance gate and has an owner and due time; the verifier checks each finding against its evidence.
+- **Coordination and escalation**: the coordinator detects dependency conflicts (e.g. a contractual position that depends on an unknown technical cause) and gaps; with a model it sends one targeted follow-up, otherwise it escalates to a human. A conflict is shown with both agents' positions and evidence side by side. Agent questions can be answered in the chat, which re-runs the analysis (`POST /cases/{id}/inputs`).
+- **Second search for abstentions**: an agent that found no governing source searches again with different terms (its discipline terms, the cited entities and the team's answers, skipping sources already seen). Only a model may turn the new sources into a finding, under the same citation checks; otherwise they are listed as candidates and the agent's gaps become a "materials still needed" list.
+- **Plan and three-state verification**: every plan step traces to a finding, a question or a governance gate and has an owner and due time. The verifier returns PASSED (all checks hold, no open conflict, at least 75% of findings evidence-backed), PARTIAL (agents abstained or a conflict went to a human) or FAILED (a check failed or no finding is evidence-backed), so a run where everyone abstains can no longer pass.
+- **Human review**: a person can confirm or correct each finding (`POST /cases/{id}/findings/{agent_id}/review`); reviews are added as new trace rows, never edits, and feed a human-confirmed accuracy per agent on the scorecards.
 - **Observability**: full trace `GET /cases/{id}/agent-run`, recent runs `GET /agents/runs`, scorecards `GET /agents/scorecards`; the agent organization page shows live runs.
-- **Evaluation**: `python evals/run_agent_org_eval.py` checks team composition, escalation, plan traceability and grounded findings on 12 synthetic cases, and runs in CI.
+- **Evaluation**: `python evals/run_agent_org_eval.py` checks team composition, escalation, plan traceability, grounded findings, entity-called members and that no run passes without evidence or with an open conflict, on the 12 versioned synthetic cases plus 3 supplementary entity cases, and runs in CI.
 
 Each case uses at most 9 model calls, with 5 concurrent calls to a cloud model and 2 to a local one; a failing model degrades step by step to rules without aborting the analysis.
 

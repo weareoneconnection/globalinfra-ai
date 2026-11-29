@@ -125,8 +125,10 @@ def test_failed_follow_up_never_falls_back_to_rules(monkeypatch):
 
     monkeypatch.setattr(findings, "generate", flaky)
     asyncio.run(workflow.analyze_case(db, "CASE-2026-0182"))
-    adopted = list(db.scalars(select(AgentTrace).where(AgentTrace.case_id == "CASE-2026-0182", AgentTrace.round == 2, AgentTrace.kind == "specialist")))
-    assert adopted == []
+    round2 = list(db.scalars(select(AgentTrace).where(AgentTrace.case_id == "CASE-2026-0182", AgentTrace.round == 2, AgentTrace.kind == "specialist")))
+    # 3.0: abstaining agents also search a second time; none of those may be adopted here (the model only returns GAP)
+    assert all(t.output.get("second_search") for t in round2)
+    assert not any(t.output.get("adopted") for t in round2)
     contract = db.scalar(select(AgentTrace).where(AgentTrace.case_id == "CASE-2026-0182", AgentTrace.agent_id == "contract", AgentTrace.round == 1))
     assert contract.output["status"] == "GAP"
 
@@ -206,3 +208,43 @@ def test_invalid_consolidation_falls_back_to_lexical_merge():
     assert _groups([{"ids": [0], "text_en": "a", "text_zh": "a"}], 2) is None          # id 1 dropped
     assert _groups([{"ids": [0, 1, 2], "text_en": "a", "text_zh": "a"}], 2) is None    # invented id
     assert _groups([{"ids": [1], "text_en": "b", "text_zh": "b"}, {"ids": [0], "text_en": "a", "text_zh": "a"}], 2)
+
+
+def _second_search_model(cite):
+    """GAP on the first search; on the second search, SUPPORTED citing ``cite(user)``."""
+    import re
+
+    def finding_for(system, user):
+        if "second search" not in user:
+            return {"status": "GAP", "claim_en": "No governing source.", "claim_zh": "无适用依据。", "evidence_refs": [],
+                    "confidence": 0.3, "gaps": [], "actions": [], "question_en": "", "question_zh": ""}
+        refs = re.findall(r'"source_ref": "([^"]+)"', user)
+        return {"status": "SUPPORTED", "claim_en": "The new source governs this case.", "claim_zh": "新来源适用于本案。",
+                "evidence_refs": [cite(refs)], "confidence": 0.8, "gaps": [],
+                "actions": [{"text_en": "Apply the source", "text_zh": "按该来源处理", "owner_en": "Lead Engineer", "owner_zh": "主任工程师"}],
+                "question_en": "", "question_zh": ""}
+    return finding_for
+
+
+def test_second_search_finding_is_adopted_only_when_its_citation_validates(monkeypatch):
+    db = _db()
+    _live(monkeypatch, _second_search_model(lambda refs: refs[-1] if refs else "NONE"))
+    asyncio.run(workflow.analyze_case(db, "CASE-2026-0182"))
+    second = list(db.scalars(select(AgentTrace).where(AgentTrace.case_id == "CASE-2026-0182", AgentTrace.round == 2)))
+    adopted = [t for t in second if t.output.get("second_search") and t.output.get("adopted")]
+    assert adopted, "at least one abstaining agent should recover with a validated second-search source"
+    for trace in adopted:   # the citation is a source the second search itself returned, with confident relevance
+        hits = {h["source_ref"] for c in trace.tool_calls if c["tool"] == "knowledge.search" for h in c["output"]["hits"]}
+        assert trace.output["status"] == "SUPPORTED" and set(trace.output["evidence_refs"]) <= hits
+    coordinator = db.scalar(select(AgentTrace).where(AgentTrace.case_id == "CASE-2026-0182", AgentTrace.kind == "coordinator"))
+    assert sorted(coordinator.output["recovered_by_second_search"]) == sorted(t.agent_id for t in adopted)
+
+
+def test_second_search_citing_an_unretrieved_source_is_not_adopted(monkeypatch):
+    db = _db()
+    _live(monkeypatch, _second_search_model(lambda refs: "INVENTED-REF-999"))
+    asyncio.run(workflow.analyze_case(db, "CASE-2026-0182"))
+    second = [t for t in db.scalars(select(AgentTrace).where(AgentTrace.case_id == "CASE-2026-0182", AgentTrace.round == 2))
+              if t.output.get("second_search")]
+    assert second and not any(t.output["adopted"] for t in second)
+    assert all(t.output["status"] != "SUPPORTED" for t in second)

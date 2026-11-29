@@ -7,13 +7,16 @@ type Card = {
   authority: string; version: string; governance: boolean; evidence_policy: string; escalation: string | null; countries: string[];
 };
 type Run = {
-  run_id: string; case_id: string; title: string | null; created_at: string; passed: boolean | null;
+  run_id: string; case_id: string; title: string | null; created_at: string; passed: boolean | null; status: 'PASSED' | 'PARTIAL' | 'FAILED' | null;
   consistency_score: number | null; model_calls: number | null; team: { agent_id: string; name: string; source: string }[];
 };
 type Score = {
   agent_id: string; name: string; runs: number; supported_rate: number | null; gap_rate: number | null;
   needs_input_rate: number | null; llm_share: number | null; avg_duration_ms: number | null; rejected_cases: number;
+  reviewed: number; corrected: number; human_accuracy: number | null;
 };
+
+const STATUS_BADGE = { PASSED: 'ok', PARTIAL: 'medium', FAILED: 'high' } as const;
 
 const pct = (value: number | null) => value === null ? '—' : `${Math.round(value * 100)}%`;
 
@@ -46,7 +49,10 @@ export default async function Agents() {
           <span className="org-team">{run.team.map(member => <i key={member.agent_id} className={member.source}>{member.name}</i>)}</span>
           <span>{pct(run.consistency_score)}</span>
           <span>{run.model_calls ?? 0}</span>
-          <span className={`badge ${run.passed ? 'ok' : 'high'}`}>{run.passed ? t('checksPassed') : t('checksFailed')}</span>
+          {(() => {
+            const status = run.status ?? (run.passed === null ? null : run.passed ? 'PASSED' : 'FAILED');
+            return status ? <span className={`badge ${STATUS_BADGE[status]}`}>{t(`checks.${status}`)}</span> : <span className="muted">—</span>;
+          })()}
         </div>)}
       </div>}
     </section>
@@ -54,10 +60,11 @@ export default async function Agents() {
     <section className="card section">
       <div className="section-title"><div><span className="section-kicker">{t('scoreKicker')}</span><h3>{t('scoreTitle')}</h3></div><span>{t('scoreNote')}</span></div>
       {active.length === 0 ? <p className="muted org-empty">{t('runsEmpty')}</p> : <div className="org-table">
-        <div className="org-row head score"><span>{t('colAgent')}</span><span>{t('colRuns')}</span><span>{t('colSupported')}</span><span>{t('colGap')}</span><span>{t('colInput')}</span><span>{t('colLlm')}</span><span>{t('colRejected')}</span></div>
+        <div className="org-row head score"><span>{t('colAgent')}</span><span>{t('colRuns')}</span><span>{t('colSupported')}</span><span>{t('colGap')}</span><span>{t('colInput')}</span><span>{t('colLlm')}</span><span>{t('colRejected')}</span><span>{t('colHuman')}</span></div>
         {active.map(score => <div className="org-row score" key={score.agent_id}>
           <span>{score.name}</span><span>{score.runs}</span><span>{pct(score.supported_rate)}</span><span>{pct(score.gap_rate)}</span>
           <span>{pct(score.needs_input_rate)}</span><span>{pct(score.llm_share)}</span><span>{score.rejected_cases}</span>
+          <span title={t('humanTitle', { reviewed: score.reviewed, corrected: score.corrected })}>{score.reviewed ? `${pct(score.human_accuracy)} · ${score.reviewed}` : '—'}</span>
         </div>)}
       </div>}
     </section>
