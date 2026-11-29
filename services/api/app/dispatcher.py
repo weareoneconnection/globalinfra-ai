@@ -133,8 +133,11 @@ AGENTS: dict[str, dict] = {
     },
     "drawing": {
         "name": bi("Drawing agent", "图纸智能体"), "authority": "read_only",
-        "role": bi("Answers a question about an uploaded drawing from its extracted facts.",
-                   "依据已解析的图纸事实回答图纸问题。"),
+        "role": bi("Answers a question about an uploaded drawing from its extracted facts, with a Chinese term reading "
+                   "beside the original text; drafts a drawing review (issues + RFI drafts, never sent) and a quantity "
+                   "takeoff from confirmed geometry only.",
+                   "依据已解析的图纸事实回答图纸问题，原文旁附中文术语释读；可起草图纸会审问题清单（含 RFI 草稿，不发送）"
+                   "及仅基于已确认几何的工程量清单。"),
     },
     "gates": {
         "name": bi("Permit gate agent", "许可关口智能体"), "authority": "read_only",
@@ -279,7 +282,8 @@ _DRAFT_RE = re.compile(r"起草|草拟|拟写|回函|回复要点|答复要点|\
                        re.IGNORECASE)
 _TERM_RE = re.compile(r"(?:阿拉伯语|阿语|马来语|印尼语|当地语言)?(?:怎么说|怎么讲|叫什么)|术语|翻译成|"
                       r"\bin (?:arabic|malay|indonesian|bahasa)\b|\btranslate\b|\bterminology\b|istilah|مصطلح", re.IGNORECASE)
-_DRAWING_RE = re.compile(r"图纸|\bdrawings?\b|\b(?:DWG|DRW)[-_]\w+|lukisan|gambar kerja|مخطط", re.IGNORECASE)
+_DRAWING_RE = re.compile(r"图纸|会审|工程量|算量|\bdrawings?\b|\b(?:DWG|DRW)[-_]\w+|\btake-?off\b|bill of quantities|"
+                         r"lukisan|gambar kerja|مخطط", re.IGNORECASE)
 _GATES_RE = re.compile(r"许可关口|需要(?:哪些|什么)(?:许可|审批|证照)|要办(?:哪些|什么)(?:许可|证)|permit gates?|which permits|"
                        r"permits? (?:are )?(?:needed|required)|perizinan apa|lesen apa|التراخيص المطلوبة", re.IGNORECASE)
 
