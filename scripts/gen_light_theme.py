@@ -42,6 +42,14 @@ COLOR_RE = re.compile(
 )
 # The logo keeps its brand colours in both themes.
 KEEP_SELECTORS = ("brand-mark",)
+# The desktop sidebar is navy in both themes: rules made only of sidebar
+# selectors are not converted (the light page keeps a dark navigation rail).
+SIDEBAR_SELECTOR = re.compile(r"^\.(?:sidebar|brand|nav)(?:$|[-\s>:.])")
+
+
+def _sidebar_only(prelude: str) -> bool:
+    parts = [p.strip() for p in prelude.split(",") if p.strip()]
+    return bool(parts) and all(SIDEBAR_SELECTOR.match(p) for p in parts)
 SHADOW_PROPS = {"box-shadow", "text-shadow", "filter", "-webkit-filter"}
 
 
@@ -165,7 +173,7 @@ def convert(css: str) -> list[str]:
             continue
         if prelude.startswith("@"):
             continue  # keyframes, font-face: left as in the dark theme
-        if any(keep in prelude for keep in KEEP_SELECTORS):
+        if any(keep in prelude for keep in KEEP_SELECTORS) or _sidebar_only(prelude):
             continue
         decls = [(p, convert_value(p, v)) for p, v in split_declarations(body)
                  if COLOR_RE.search(v) and not (p.startswith("--") and prelude == ":root")]
