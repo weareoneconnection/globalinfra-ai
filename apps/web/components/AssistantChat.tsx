@@ -15,7 +15,13 @@ export type AssistantProject = {
 
 type Mode = 'auto' | 'drawing' | 'incident' | 'knowledge' | 'progress' | 'approvals';
 type Intent = Exclude<Mode, 'auto'> | 'help' | 'caseStatus' | 'dispatch';
-type Method = 'llm' | 'rules' | 'user';
+type Method = 'llm' | 'rules' | 'user' | 'skill';
+export type SkillOption = { id: string; name: string; stage_label: string; example: string; needs_text: boolean };
+type DeliverableSection = { title: string; items: string[]; step: number | null };
+type Deliverable = {
+  skill_id: string; version: string; name: string; status: 'COMPLETE' | 'PARTIAL'; failed_steps: number[]; case_id: string | null;
+  sections: DeliverableSection[]; gates: { name: string; owner: string; href: string }[]; boundary: string;
+};
 type Tool = 'report_incident' | 'search_knowledge' | 'case_status' | 'project_progress' | 'pending_approvals' | 'answer_directly';
 type Plan = { tool: Tool; method: Method; reply: string | null; case_id: string | null; project_id: number | null; query: string | null; hits: KnowledgeHit[] | null };
 
@@ -83,6 +89,8 @@ type Dispatch = {
   kind: 'dispatch'; method: Method | null; steps: DispatchStep[]; summary: { text: string; method: 'llm' | 'rules' } | null;
   reply: string | null; contextCase: string | null; error: string | null; done: boolean; route: string; classification: string;
   clarify?: Clarify[]; trace?: Trace | null;
+  message?: string; skill?: { id: string; name: string; version: string } | null;
+  suggestion?: { id: string; name: string } | null; deliverable?: Deliverable | null;
 };
 type DispatchEvent =
   | { type: 'session'; session_id: string; context_case_id: string | null }
@@ -94,6 +102,9 @@ type DispatchEvent =
   | ({ type: 'trace' } & Trace)
   | { type: 'reply'; text: string | null }
   | { type: 'error'; message: string }
+  | { type: 'skill'; id: string; name: string; version: string }
+  | { type: 'skill_suggestion'; id: string; name: string }
+  | ({ type: 'deliverable' } & Deliverable)
   | { type: 'done' };
 
 type Reply =
@@ -168,6 +179,12 @@ function applyEvent(state: Dispatch, event: DispatchEvent): Dispatch {
     case 'summary': return { ...state, summary: { text: event.text, method: event.method } };
     case 'reply': return { ...state, reply: event.text };
     case 'error': return { ...state, error: event.message };
+    case 'skill': return { ...state, skill: { id: event.id, name: event.name, version: event.version } };
+    case 'skill_suggestion': return { ...state, suggestion: { id: event.id, name: event.name } };
+    case 'deliverable': return { ...state, deliverable: {
+      skill_id: event.skill_id, version: event.version, name: event.name, status: event.status, failed_steps: event.failed_steps,
+      case_id: event.case_id, sections: event.sections, gates: event.gates, boundary: event.boundary,
+    } };
     case 'done': return { ...state, done: true };
   }
 }
@@ -282,8 +299,13 @@ async function readJson(response: Response) {
   return body;
 }
 
-export function AssistantChat({ projects, pendingApprovals, planningAgent }: { projects: AssistantProject[]; pendingApprovals: number; planningAgent: string }) {
+export function AssistantChat({ projects, pendingApprovals, planningAgent, skills = [], initialSkill = null }: {
+  projects: AssistantProject[]; pendingApprovals: number; planningAgent: string; skills?: SkillOption[]; initialSkill?: string | null;
+}) {
   const t = useTranslations('Assistant');
+  const ts = useTranslations('AssistantSkills');
+  const [skillId, setSkillId] = useState<string | null>(skills.some(skill => skill.id === initialSkill) ? initialSkill : null);
+  const selectedSkill = skills.find(skill => skill.id === skillId) ?? null;
   const locale = useLocale();
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState('');
@@ -441,7 +463,7 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
 
   // The dispatcher plans several steps and streams their progress. Returns
   // false when the stream could not start, so the caller can fall back.
-  async function dispatch(input: string, history: Message[], show: (reply: Dispatch, method: Method | null) => void): Promise<boolean> {
+  async function dispatch(input: string, history: Message[], show: (reply: Dispatch, method: Method | null) => void, skill?: string): Promise<boolean> {
     let response: Response;
     try {
       response = await fetch(`/backend/assistant/dispatch?lang=${locale}`, {
@@ -452,11 +474,12 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
           history: history.map(m => ({ role: m.role, content: historyLine(m).slice(0, 1900) })).filter(turn => turn.content).slice(-8),
           project_id: projectId === 'auto' ? null : Number(projectId),
           model_route: effectiveRoute, data_classification: classification,
+          ...(skill ? { skill_id: skill } : {}),
         }),
       });
     } catch { return false; }
     if (!response.ok || !response.body) return false;
-    let state: Dispatch = { kind: 'dispatch', method: null, steps: [], summary: null, reply: null, contextCase: null, error: null, done: false, route: effectiveRoute, classification };
+    let state: Dispatch = { kind: 'dispatch', method: null, steps: [], summary: null, reply: null, contextCase: null, error: null, done: false, route: effectiveRoute, classification, message: input };
     show(state, null);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -509,9 +532,13 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
     }
   }
 
-  async function send(forced?: { intent: Intent; text: string }) {
-    const input = (forced?.text ?? text).trim();
-    const upload = forced ? null : file;
+  async function send(forced?: { intent: Intent; text: string; skill?: string }) {
+    const skill = forced ? forced.skill : skillId ?? undefined;
+    const skillCard = skills.find(item => item.id === skill);
+    const typed = (forced?.text ?? text).trim();
+    // A skill that works from live data (the weekly report) runs on its example request.
+    const input = typed || (skillCard && !skillCard.needs_text ? skillCard.example : '');
+    const upload = forced || skill ? null : file;
     if (busy || (!input && !upload)) return;
     const chosen: Intent | undefined = forced?.intent ?? (mode === 'auto' ? undefined : mode);
     const drawingUpload = Boolean(upload && (mode === 'drawing' || (mode === 'auto' && isDrawingFile(upload))));
@@ -525,9 +552,11 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
       { id: newId(), role: 'user', text: input, fileName: upload?.name },
       { id: assistantId, role: 'assistant', intent: drawingUpload ? 'drawing' : upload ? 'incident' : chosen ?? null, reply: null },
     ]);
-    setText(''); setFile(null); setMode('auto'); setBusy(true);
+    setText(''); setFile(null); setMode('auto'); setBusy(true); setSkillId(null);
     try {
-      if (upload) {
+      if (skill && await dispatch(input, history, (reply, method) => update({ intent: 'dispatch', method: method ?? undefined, reply }), skill)) {
+        // streamed by the dispatcher as the skill's playbook
+      } else if (upload) {
         update({
           intent: drawingUpload ? 'drawing' : 'incident',
           method: 'user',
@@ -586,7 +615,21 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
   const empty = messages.length === 0;
   const placeholder = mode === 'drawing' ? t('placeholderDrawing') : mode === 'knowledge' ? t('placeholderKnowledge') : mode === 'incident' ? t('placeholderIncident') : t('placeholder');
 
+  const skillStages = [...new Set(skills.map(skill => skill.stage_label))];
+  const skillBar = skills.length > 0 && <div className="skill-bar">
+    <span>{ts('bar')}</span>
+    <select value={skillId ?? ''} aria-label={ts('bar')} onChange={event => { setSkillId(event.target.value || null); textInput.current?.focus(); }}>
+      <option value="">{ts('none')}</option>
+      {skillStages.map(stage => <optgroup key={stage} label={stage}>
+        {skills.filter(skill => skill.stage_label === stage).map(skill => <option key={skill.id} value={skill.id}>{skill.name}</option>)}
+      </optgroup>)}
+    </select>
+    {skillId && <button type="button" onClick={() => setSkillId(null)}>×</button>}
+  </div>;
+
   const composer = <form className="assistant-composer" onSubmit={submit}>
+    {skillBar}
+    {selectedSkill && <p className="skill-hint muted">{selectedSkill.needs_text ? ts('hint', { name: selectedSkill.name, example: selectedSkill.example }) : ts('hintNoText', { name: selectedSkill.name })}</p>}
     {(mode !== 'auto' || file) && <div className="assistant-composer-tags">
       {mode !== 'auto' && <button type="button" className="assistant-tag" onClick={() => setMode('auto')}>{t(`modes.${mode}`)} ×</button>}
       {file && <button type="button" className="assistant-tag file" onClick={() => setFile(null)}>📎 {file.name} ×</button>}
@@ -610,7 +653,7 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
           <option value="local">{t('routes.local')}</option>
           <option value="openai">{t('routes.openai')}</option>
         </select>
-        <button className="assistant-send" type="submit" disabled={busy || (!text.trim() && !file)} aria-label={t('send')}>↑</button>
+        <button className="assistant-send" type="submit" disabled={busy || (!text.trim() && !file && !(selectedSkill && !selectedSkill.needs_text))} aria-label={t('send')}>↑</button>
       </div>
     </div>
   </form>;
@@ -656,7 +699,7 @@ export function AssistantChat({ projects, pendingApprovals, planningAgent }: { p
                 {message.intent === 'dispatch' ? t('dispatch') : message.intent ? t(`intents.${message.intent}`) : t('understanding')}
                 {message.intent && message.method && <span className={`assistant-method ${message.method}`}>{t(`methods.${message.method}`)}</span>}
               </div>
-              {message.reply ? <ReplyView reply={message.reply} projects={projects} planningAgent={planningAgent} onOpenDrawing={setDrawingReview} onDrawingUpdate={applyDrawingUpdate} /> : <Thinking intent={message.intent ?? 'help'} />}
+              {message.reply ? <ReplyView reply={message.reply} projects={projects} planningAgent={planningAgent} onOpenDrawing={setDrawingReview} onDrawingUpdate={applyDrawingUpdate} onRunSkill={(id, input) => send({ intent: 'dispatch', text: input, skill: id })} /> : <Thinking intent={message.intent ?? 'help'} />}
             </div>
           </div>)}
         <div ref={endRef} />
@@ -677,12 +720,13 @@ function Thinking({ intent }: { intent: Intent }) {
   return <div className="assistant-thinking"><span className="assistant-dots"><i /><i /><i /></span>{intent === 'drawing' ? t('thinkingDrawing') : intent === 'incident' ? t('thinkingIncident') : t('thinking')}{seconds > 2 && <small>{seconds}s</small>}</div>;
 }
 
-function ReplyView({ reply, projects, planningAgent, onOpenDrawing, onDrawingUpdate }: {
+function ReplyView({ reply, projects, planningAgent, onOpenDrawing, onDrawingUpdate, onRunSkill }: {
   reply: Reply;
   projects: AssistantProject[];
   planningAgent: string;
   onOpenDrawing: (target: DrawingReviewTarget) => void;
   onDrawingUpdate: (update: DrawingReviewUpdate) => void;
+  onRunSkill: (id: string, input: string) => void;
 }) {
   const t = useTranslations('Assistant');
   switch (reply.kind) {
@@ -696,7 +740,7 @@ function ReplyView({ reply, projects, planningAgent, onOpenDrawing, onDrawingUpd
     case 'drawing': return <DrawingReplyCard reply={reply} onOpenDrawing={onOpenDrawing} onDrawingUpdate={onDrawingUpdate} />;
     case 'help': return <div className="assistant-text">{t('help')}</div>;
     case 'error': return <div className="assistant-error" role="alert">{t('failed')} · {reply.message}</div>;
-    case 'dispatch': return <DispatchReply reply={reply} projects={projects} planningAgent={planningAgent} />;
+    case 'dispatch': return <DispatchReply reply={reply} projects={projects} planningAgent={planningAgent} onRunSkill={onRunSkill} />;
   }
 }
 
@@ -784,8 +828,26 @@ function Elapsed() {
   return seconds > 1 ? <small className="dispatch-elapsed">{seconds}s</small> : null;
 }
 
-function DispatchReply({ reply, projects, planningAgent }: { reply: Dispatch; projects: AssistantProject[]; planningAgent: string }) {
+function SkillDeliverable({ deliverable }: { deliverable: Deliverable }) {
+  const ts = useTranslations('AssistantSkills');
+  return <div className="assistant-card skill-deliverable">
+    <div className="assistant-section-label">{ts('deliverable')} · {deliverable.name} v{deliverable.version} · {deliverable.status === 'COMPLETE'
+      ? ts('complete') : ts('partial', { steps: deliverable.failed_steps.map(step => `S${step}`).join(', ') })}</div>
+    {deliverable.sections.map(section => <div className="skill-section" key={section.title}>
+      <b>{section.title}</b>{section.step && <span className="muted small"> · {ts('fromStep', { step: section.step })}</span>}
+      <ul>{section.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+    </div>)}
+    <div className="skill-section"><b>{ts('gates')}</b>
+      <ol className="skill-gates">{deliverable.gates.map(gate => <li key={gate.name}><b>{gate.name}</b> · <span className="muted">{gate.owner}</span>
+        {gate.href && <> · <Link href={gate.href}>{ts('open')}</Link></>}</li>)}</ol>
+    </div>
+    <p className="skill-boundary small">{deliverable.boundary}</p>
+  </div>;
+}
+
+function DispatchReply({ reply, projects, planningAgent, onRunSkill }: { reply: Dispatch; projects: AssistantProject[]; planningAgent: string; onRunSkill: (id: string, input: string) => void }) {
   const t = useTranslations('Assistant');
+  const ts = useTranslations('AssistantSkills');
   const anchor = useId();
   if (!reply.method && !reply.error) return <div className="assistant-thinking"><span className="assistant-dots"><i /><i /><i /></span>{t('dispatchPlanning')}<Elapsed /></div>;
   if (reply.steps.length === 0) {
@@ -804,7 +866,7 @@ function DispatchReply({ reply, projects, planningAgent }: { reply: Dispatch; pr
   return <div className="assistant-dispatch">
     {reply.contextCase && <p className="muted small">{t('dispatchContext', { id: reply.contextCase })}</p>}
     <div className="dispatch-timeline">
-      <div className="dispatch-head">{t('dispatchPlan', { count: reply.steps.length })}</div>
+      <div className="dispatch-head">{reply.skill && <b>{reply.skill.name} v{reply.skill.version} · </b>}{t('dispatchPlan', { count: reply.steps.length })}</div>
       <ol>{reply.steps.map((step, index) => <li key={step.index} className={`dispatch-step ${step.status}`}>
         <span className="dispatch-dot" aria-hidden>{STEP_ICON[step.status]}</span>
         <div>
@@ -823,6 +885,11 @@ function DispatchReply({ reply, projects, planningAgent }: { reply: Dispatch; pr
     {summary && reply.summary?.method === 'llm' && <div className="assistant-card dispatch-summary">
       <div className="assistant-section-label">{t('dispatchSummary')} · {t(`summaryMethods.${reply.summary!.method}`)}</div>
       <div className="assistant-prose">{summary}</div>
+    </div>}
+    {reply.deliverable && <SkillDeliverable deliverable={reply.deliverable} />}
+    {reply.suggestion && reply.done && reply.message && <div className="assistant-card compact skill-suggest">
+      <span>{ts('suggest', { name: reply.suggestion.name })}</span>
+      <button type="button" className="button secondary" onClick={() => onRunSkill(reply.suggestion!.id, reply.message!)}>{ts('runAs')}</button>
     </div>}
     {reply.error && <div className="assistant-error" role="alert">{t('failed')} · {reply.error}</div>}
     {(reply.clarify ?? []).map((item, index) => <div key={index} className="assistant-card compact dispatch-clarify">

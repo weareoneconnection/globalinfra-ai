@@ -50,6 +50,7 @@ from .dispatcher import router as dispatcher_router
 from .agent_org.api import router as agent_org_router
 from .field_media import router as field_media_router
 from .rectification_api import router as rectification_router
+from .skills import router as skills_router
 from .drawings import router as drawings_router
 from .drawing_models_api import router as drawing_models_router
 from .drawing_review_api import router as drawing_review_router
@@ -88,6 +89,7 @@ app.include_router(dispatcher_router)
 app.include_router(agent_org_router)
 app.include_router(field_media_router)
 app.include_router(rectification_router)
+app.include_router(skills_router)
 app.include_router(drawings_router)
 app.include_router(drawing_models_router)
 app.include_router(drawing_review_router)
