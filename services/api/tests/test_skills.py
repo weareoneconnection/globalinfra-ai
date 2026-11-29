@@ -170,3 +170,24 @@ def test_every_skill_runs_on_its_own_example(client, skill_id):
     # Skills that work on seeded project data must complete; drawing review has no drawing in the test database.
     if skill_id != "drawing_review_qto":
         assert out["status"] == "COMPLETE", (skill_id, [e.get("summary") for e in events if e["type"] == "step_done"])
+
+
+def test_drawing_takeoff_step_is_not_routed_to_review():
+    """'会审…并列出工程量' must give one review question and one take-off question."""
+    from app.dispatcher import PlanContext
+    from app.drawings import _REVIEW_QUESTION, _TAKEOFF_QUESTION
+    ctx = PlanContext(project_codes={"MY-RAIL-A": 1}, known_case_ids=set())
+    for message in ("会审 MY-RAIL-A 图纸 PD/ECRL/C/DS/AR/RFD/ARD001/00507 并列出工程量",
+                    "Review drawing STA-A-101 and give the quantity take-off"):
+        review, takeoff = SKILLS["drawing_review_qto"].plan(message, ctx)
+        assert _REVIEW_QUESTION.search(review.query)
+        assert _TAKEOFF_QUESTION.search(takeoff.query) and not _REVIEW_QUESTION.search(takeoff.query)
+        assert ("00507" in takeoff.query) or ("STA-A-101" in takeoff.query)   # the drawing number is kept
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_examples_name_their_jurisdiction(lang):
+    """An example without a project or country lets knowledge search cite another country's law."""
+    markers = ("MY-RAIL-A", "ID-HWY-B", "SA-METRO-C", "马来西亚", "沙特", "Malaysia", "United Arab Emirates", "Saudi")
+    for skill in SKILLS.values():
+        assert any(m in skill.example[lang] for m in markers), (skill.id, skill.example[lang])
