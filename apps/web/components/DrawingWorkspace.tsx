@@ -26,13 +26,78 @@ type Sheet = {
   image_url?: string;
 };
 
+type Reading = {
+  source_text?: string;
+  source_language?: string | null;
+  zh?: string;
+  status?: string;
+  unknown_terms?: string[];
+};
+
 type Evidence = {
   page?: number;
   page_number?: number;
   bbox?: BBox | number[];
   text?: string;
   source_text?: string;
+  reading?: Reading | null;
+  element_id?: string;
+  drawing_id?: string;
+  evidence_kind?: string;
 };
+
+type FocusBox = { page: number; bbox: number[] } | null;
+
+type ReviewIssue = {
+  id: string;
+  category: string;
+  severity: string;
+  state: string;
+  title: string;
+  title_zh: string;
+  finding: string;
+  finding_zh: string;
+  suggested_question: string;
+  suggested_question_zh: string;
+  evidence: Evidence[];
+  rfi_draft?: { status: string; send_enabled: boolean; text: string };
+};
+
+type ReviewCheck = { check: string; status: string; detail: string; detail_zh: string; blocked_reason?: string };
+
+type ReviewResult = {
+  review_fingerprint: string;
+  label: string;
+  boundary: string;
+  boundary_zh: string;
+  summary: { issue_count: number; by_severity: Record<string, number> };
+  checks: ReviewCheck[];
+  issues: ReviewIssue[];
+  revision_diff?: { base_revision?: string; added_line_count: number; removed_line_count: number } | null;
+};
+
+type TakeoffLine = {
+  item: string;
+  description: string;
+  description_zh: string;
+  unit: string;
+  quantity: number | null;
+  status: string;
+  blocked_reason: string | null;
+  formula: string;
+  citations: Evidence[];
+};
+
+type TakeoffResult = {
+  label: string;
+  boundary: string;
+  boundary_zh: string;
+  summary: { computed: number; blocked: number };
+  lines: TakeoffLine[];
+  warnings: { code: string; message: string; message_zh: string }[];
+};
+
+type DrawingSummary = { id: string; drawing_number?: string | null; revision?: string | null; filename?: string };
 
 type DrawingElement = {
   id?: string | number;
@@ -220,6 +285,26 @@ function confidenceOf(value: DrawingElement): number {
   return Math.max(0, Math.min(100, raw <= 1 ? raw * 100 : raw));
 }
 
+function readingOf(value: DrawingElement | Citation | Evidence | undefined): Reading | null {
+  if (!value) return null;
+  const direct = (value as Evidence).reading;
+  if (direct && typeof direct === 'object') return direct;
+  const nested = 'evidence' in value ? (value as DrawingElement).evidence?.reading : undefined;
+  return nested && typeof nested === 'object' ? nested : null;
+}
+
+function BilingualText({ source, reading, compact = false }: { source: string; reading: Reading | null; compact?: boolean }) {
+  const t = useTranslations('Drawings');
+  const gloss = text(reading?.zh);
+  const showGloss = Boolean(gloss) && gloss !== source && reading?.status !== 'IDENTIFIER';
+  const review = reading?.status === 'NATIVE_REVIEW_REQUIRED';
+  return <span className={`drawing-bilingual ${compact ? 'compact' : ''}`}>
+    <span lang={text(reading?.source_language) || undefined}><em>{t('reading.original')}{reading?.source_language ? ` · ${reading.source_language}` : ''}</em>{source}</span>
+    {showGloss ? <span lang="zh"><em>{t('reading.chinese')}</em>{gloss}</span> : null}
+    {review ? <small className="drawing-native-review" title={t('reading.nativeReviewHint')}>NATIVE_REVIEW_REQUIRED · {(reading?.unknown_terms ?? []).slice(0, 6).join(' · ')}</small> : null}
+  </span>;
+}
+
 function confirmedParameterValue(detail: DrawingDetail, label: string): string {
   const parameter = detail.elements.find(item =>
     text(item.type ?? item.category).toUpperCase() === 'PARAMETER'
@@ -255,13 +340,14 @@ async function jsonResponse(response: Response): Promise<unknown> {
   return body;
 }
 
-function EvidenceStage({ detail, activePage, selected, onSelect, localPreview, previewIsImage }: {
+function EvidenceStage({ detail, activePage, selected, onSelect, localPreview, previewIsImage, focusBox }: {
   detail: DrawingDetail;
   activePage: number;
   selected: string;
   onSelect: (id: string) => void;
   localPreview: string;
   previewIsImage: boolean;
+  focusBox: FocusBox;
 }) {
   const t = useTranslations('Drawings');
   const [overlayMode, setOverlayMode] = useState<'review' | 'selected' | 'all'>('review');
@@ -293,6 +379,11 @@ function EvidenceStage({ detail, activePage, selected, onSelect, localPreview, p
         <i /><i /><i /><b>{text(sheet?.name, t('sheetFallback'))}</b>
       </div>}
       <div className="drawing-evidence-layer">
+        {focusBox && focusBox.page === activePage && focusBox.bbox.length === 4 ? <i
+          className="drawing-focus-box"
+          aria-hidden="true"
+          style={{ left: `${focusBox.bbox[0] * 100}%`, top: `${focusBox.bbox[1] * 100}%`, width: `${Math.max(0.4, (focusBox.bbox[2] - focusBox.bbox[0]) * 100)}%`, height: `${Math.max(0.4, (focusBox.bbox[3] - focusBox.bbox[1]) * 100)}%` }}
+        /> : null}
         {pageElements.map((element, index) => {
           const id = text(element.id ?? element.element_id, `element-${index}`);
           const box = normalizedBox(element, sheet)!;
@@ -343,6 +434,17 @@ export function DrawingWorkspace({ projects, initialDrawingId = '', initialPage 
   const [confirming, setConfirming] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [model, setModel] = useState<DraftModel | null>(null);
+  const [focusBox, setFocusBox] = useState<FocusBox>(null);
+  const [confirmValue, setConfirmValue] = useState('');
+  const [confirmingElement, setConfirmingElement] = useState(false);
+  const [review, setReview] = useState<ReviewResult | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [compareTo, setCompareTo] = useState('');
+  const [revisions, setRevisions] = useState<DrawingSummary[]>([]);
+  const [copied, setCopied] = useState('');
+  const [takeoff, setTakeoff] = useState<TakeoffResult | null>(null);
+  const [computingTakeoff, setComputingTakeoff] = useState(false);
+  const zh = locale.startsWith('zh');
 
   useEffect(() => () => { if (localPreview) URL.revokeObjectURL(localPreview); }, [localPreview]);
 
@@ -367,6 +469,28 @@ export function DrawingWorkspace({ projects, initialDrawingId = '', initialPage 
       });
     return () => { cancelled = true; };
   }, [initialDrawingId, initialElementId, initialPage, locale]);
+
+  const selectedValue = text(detail?.elements.find(item => text(item.id ?? item.element_id) === selected)?.value);
+  useEffect(() => { setConfirmValue(selectedValue); }, [selected, selectedValue]);
+
+  const drawingNumber = text(detail?.document.drawing_number);
+  const drawingId = detail?.id ?? '';
+  useEffect(() => {
+    setReview(null);
+    setTakeoff(null);
+    setCompareTo('');
+    if (!drawingId || !drawingNumber) { setRevisions([]); return; }
+    let cancelled = false;
+    fetch('/backend/drawings?limit=200', { cache: 'no-store' })
+      .then(jsonResponse)
+      .then(payload => {
+        if (cancelled) return;
+        const normal = (value: unknown) => text(value).replaceAll('_', '/').trim().toUpperCase();
+        setRevisions(list<DrawingSummary>(payload).filter(item => item.id !== drawingId && normal(item.drawing_number) === normal(drawingNumber)));
+      })
+      .catch(() => { if (!cancelled) setRevisions([]); });
+    return () => { cancelled = true; };
+  }, [drawingId, drawingNumber]);
 
   const rows = useMemo(() => detail ? fieldRows(detail) : [], [detail]);
   const geometryCandidates = useMemo(() => {
@@ -517,11 +641,70 @@ export function DrawingWorkspace({ projects, initialDrawingId = '', initialPage 
     } finally { setGenerating(false); }
   }
 
-  function selectCitation(citation: Citation) {
-    const page = pageOf(citation);
+  function selectCitation(citation: Citation | Evidence) {
+    const page = pageOf(citation as Citation);
     setActivePage(page);
-    const id = text(citation.element_id ?? citation.id);
+    const id = text((citation as Citation).element_id ?? (citation as Citation).id);
     if (id) setSelected(id);
+    const box = bboxOf(citation as Citation);
+    setFocusBox(box && (!citation.drawing_id || citation.drawing_id === detail?.id) ? { page, bbox: box } : null);
+  }
+
+  async function confirmSelected(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!detail?.id || !selected || !confirmValue.trim()) return;
+    setConfirmingElement(true);
+    setError('');
+    try {
+      const response = await fetch(`/backend/drawings/${encodeURIComponent(detail.id)}/confirm?lang=${locale}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'accept-language': locale },
+        body: JSON.stringify({ field: selected, value: confirmValue.trim() }),
+      });
+      const payload = await jsonResponse(response);
+      setDetail(normalizeDrawing(payload));
+      setReview(null);
+      setTakeoff(null);
+      onUpdate?.({ drawingId: detail.id, action: 'confirmed', detail: payload });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('unknownError'));
+    } finally { setConfirmingElement(false); }
+  }
+
+  async function runReview() {
+    if (!detail?.id) return;
+    setReviewing(true);
+    setError('');
+    try {
+      const response = await fetch(`/backend/drawings/${encodeURIComponent(detail.id)}/review?lang=${locale}`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'accept-language': locale },
+        body: JSON.stringify({ compare_to_drawing_id: compareTo || undefined, include_rfi_drafts: true }),
+      });
+      setReview(await jsonResponse(response) as ReviewResult);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('unknownError'));
+    } finally { setReviewing(false); }
+  }
+
+  async function runTakeoff() {
+    if (!detail?.id) return;
+    setComputingTakeoff(true);
+    setError('');
+    try {
+      const response = await fetch(`/backend/drawings/${encodeURIComponent(detail.id)}/takeoff?lang=${locale}`, { cache: 'no-store' });
+      setTakeoff(await jsonResponse(response) as TakeoffResult);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('unknownError'));
+    } finally { setComputingTakeoff(false); }
+  }
+
+  async function copyDraft(issue: ReviewIssue) {
+    if (!issue.rfi_draft) return;
+    try {
+      await navigator.clipboard.writeText(issue.rfi_draft.text);
+      setCopied(issue.id);
+    } catch {
+      setCopied('');
+    }
   }
 
   function selectModelObject(twinId: string) {
@@ -556,15 +739,20 @@ export function DrawingWorkspace({ projects, initialDrawingId = '', initialPage 
 
       <section className="card drawing-canvas-panel">
         <header><div><span className="section-kicker">P0 · {t('evidenceKicker')}</span><h3>{t('evidenceTitle')}</h3></div>{detail && <div className="drawing-page-tabs">{detail.sheets.map((sheet, index) => { const page = sheet.page ?? sheet.page_number ?? index + 1; return <button type="button" className={activePage === page ? 'active' : ''} onClick={() => setActivePage(page)} key={String(sheet.id ?? page)}>{page}</button>; })}</div>}</header>
-        {detail ? <EvidenceStage detail={detail} activePage={activePage} selected={selected} onSelect={setSelected} localPreview={localPreview} previewIsImage={previewIsImage} /> : <div className="drawing-empty"><span>⌁</span><b>{phase === 'analyzing' && initialDrawingId ? t('loadingDrawing') : t('emptyTitle')}</b><p>{t('emptyHint')}</p></div>}
+        {detail ? <EvidenceStage detail={detail} activePage={activePage} selected={selected} onSelect={id => { setSelected(id); setFocusBox(null); }} localPreview={localPreview} previewIsImage={previewIsImage} focusBox={focusBox} /> : <div className="drawing-empty"><span>⌁</span><b>{phase === 'analyzing' && initialDrawingId ? t('loadingDrawing') : t('emptyTitle')}</b><p>{t('emptyHint')}</p></div>}
       </section>
 
       <aside className="card drawing-analysis-panel">
         <header><div><span className="section-kicker">P0 · {t('analysisKicker')}</span><h3>{t('analysisTitle')}</h3></div><span className="badge info">{detail?.elements.length ?? 0}</span></header>
         {detail ? <>
           <div className="drawing-metadata">{rows.length ? rows.map(([key, value]) => <div key={key}><span>{key.replaceAll('_', ' ')}</span><b>{String(value)}</b></div>) : <p>{t('noMetadata')}</p>}</div>
-          {selectedElement ? <div className="drawing-selected"><span>{text(selectedElement.type ?? selectedElement.category, 'ELEMENT')}</span><b>{text(selectedElement.label ?? selectedElement.name ?? selectedElement.value, t('unnamedElement'))}</b><small>{t('confidence')} {Math.round(confidenceOf(selectedElement))}% · {t('sheet')} {pageOf(selectedElement)}</small><p>{text(selectedElement.evidence?.source_text ?? selectedElement.evidence?.text, t('noSourceText'))}</p></div> : null}
-          <div className="drawing-element-list">{reviewElements.map((element, index) => { const id = text(element.id ?? element.element_id, `element-${index}`); return <button type="button" className={selected === id ? 'active' : ''} onClick={() => { setSelected(id); setActivePage(pageOf(element)); }} key={id}><span>{text(element.type ?? element.category, 'ITEM')}</span><div><b>{text(element.label ?? element.name ?? element.value, t('unnamedElement'))}</b><small>{t('sheet')} {pageOf(element)}</small></div><strong className={confidenceOf(element) < 70 ? 'low' : ''}>{Math.round(confidenceOf(element))}%</strong></button>; })}</div>
+          {selectedElement ? <div className="drawing-selected"><span>{text(selectedElement.type ?? selectedElement.category, 'ELEMENT')}</span><b>{text(selectedElement.label ?? selectedElement.name ?? selectedElement.value, t('unnamedElement'))}</b><small>{t('confidence')} {Math.round(confidenceOf(selectedElement))}% · {t('sheet')} {pageOf(selectedElement)}</small>{text(selectedElement.evidence?.source_text ?? selectedElement.evidence?.text) ? <BilingualText source={text(selectedElement.evidence?.source_text ?? selectedElement.evidence?.text)} reading={readingOf(selectedElement)} /> : <p>{t('noSourceText')}</p>}
+            <form className="drawing-confirm-element" onSubmit={confirmSelected}>
+              <label><span>{t('confirmAs')}</span><input value={confirmValue} onChange={event => setConfirmValue(event.target.value)} maxLength={500} /></label>
+              <button className="button secondary" disabled={confirmingElement || !confirmValue.trim()}>{confirmingElement ? t('confirming') : text(selectedElement.state ?? selectedElement.status).toUpperCase() === 'USER_CONFIRMED' ? t('reconfirmElement') : t('confirmElement')}</button>
+              <small>{t('confirmAsHint')}</small>
+            </form></div> : null}
+          <div className="drawing-element-list">{reviewElements.map((element, index) => { const id = text(element.id ?? element.element_id, `element-${index}`); return <button type="button" className={selected === id ? 'active' : ''} onClick={() => { setSelected(id); setActivePage(pageOf(element)); }} key={id}><span>{text(element.type ?? element.category, 'ITEM')}</span><div><b>{text(element.label ?? element.name ?? element.value, t('unnamedElement'))}</b>{readingOf(element)?.zh && readingOf(element)?.status !== 'IDENTIFIER' && readingOf(element)?.zh !== text(element.value) ? <small className="drawing-element-gloss" lang="zh">{text(readingOf(element)?.zh)}</small> : null}<small>{t('sheet')} {pageOf(element)}{readingOf(element)?.status === 'NATIVE_REVIEW_REQUIRED' ? ' · NATIVE_REVIEW' : ''}</small></div><strong className={confidenceOf(element) < 70 ? 'low' : ''}>{Math.round(confidenceOf(element))}%</strong></button>; })}</div>
         </> : <div className="drawing-empty compact"><b>{t('analysisEmpty')}</b></div>}
       </aside>
     </div>
@@ -573,7 +761,8 @@ export function DrawingWorkspace({ projects, initialDrawingId = '', initialPage 
       <section className="card drawing-ask-panel">
         <header><div><span className="section-kicker">COPILOT · {t('askKicker')}</span><h3>{t('askTitle')}</h3></div></header>
         <form onSubmit={ask}><input value={question} onChange={event => setQuestion(event.target.value)} placeholder={t('questionPlaceholder')} /><button className="button" disabled={asking || !question.trim()}>{asking ? t('asking') : t('ask')}</button></form>
-        {answer ? <div className="drawing-answer"><p>{answer.answer}</p>{typeof answer.confidence === 'number' && <span>{t('confidence')} {Math.round((answer.confidence <= 1 ? answer.confidence * 100 : answer.confidence))}%</span>}<div>{answer.citations.map((citation, index) => <button type="button" onClick={() => selectCitation(citation)} key={`${citation.element_id ?? citation.id ?? index}`}>{t('sheet')} {pageOf(citation)} · {text(citation.label ?? citation.source_text ?? citation.text, `E${index + 1}`)}</button>)}</div></div> : <p className="drawing-ask-hint">{t('askHint')}</p>}
+        {answer ? <div className="drawing-answer"><p>{answer.answer}</p>{typeof answer.confidence === 'number' && <span>{t('confidence')} {Math.round((answer.confidence <= 1 ? answer.confidence * 100 : answer.confidence))}%</span>}<div>{answer.citations.map((citation, index) => <button type="button" onClick={() => selectCitation(citation)} key={`${citation.element_id ?? citation.id ?? index}-${index}`}>{t('sheet')} {pageOf(citation)} · {text(citation.source_text ?? citation.label ?? citation.text, `E${index + 1}`)}</button>)}</div>
+          {answer.citations.some(citation => readingOf(citation)?.zh) ? <ul className="drawing-answer-readings">{answer.citations.slice(0, 6).filter(citation => readingOf(citation)?.zh).map((citation, index) => <li key={`reading-${index}`}><BilingualText compact source={text(citation.source_text ?? citation.text)} reading={readingOf(citation)} /></li>)}</ul> : null}</div> : <p className="drawing-ask-hint">{t('askHint')}</p>}
       </section>
 
       <section className="card drawing-confirm-panel">
@@ -600,6 +789,56 @@ export function DrawingWorkspace({ projects, initialDrawingId = '', initialPage 
           <div className="drawing-validation"><span>{t('validation')} · {text(model.validation.status, 'UNKNOWN')}</span>{Object.entries(record(model.validation.checks)).map(([key, value]) => <b key={key}>{value === true ? '✓' : '✕'} {key}</b>)}</div>
         </div>}
         <p className="drawing-not-for-construction">{t('notForConstruction')}</p>
+      </section>
+    </div> : null}
+
+    {detail ? <div className="drawing-review-grid">
+      <section className="card drawing-review-panel">
+        <header><div><span className="section-kicker">P3 · {t('review.kicker')}</span><h3>{t('review.title')}</h3></div><span className="badge medium">DRAFT</span></header>
+        <div className="drawing-review-controls">
+          <label><span>{t('review.compareTo')}</span><select value={compareTo} onChange={event => setCompareTo(event.target.value)} disabled={!revisions.length}><option value="">{revisions.length ? t('review.noCompare') : t('review.noRevisions')}</option>{revisions.map(item => <option value={item.id} key={item.id}>{t('review.revision')} {text(item.revision, '—')} · {text(item.filename, item.id)}</option>)}</select></label>
+          <button type="button" className="button" onClick={runReview} disabled={reviewing}>{reviewing ? t('review.running') : t('review.run')}</button>
+        </div>
+        <p className="drawing-boundary">{review ? (zh ? review.boundary_zh : review.boundary) : t('review.hint')}</p>
+        {review ? <>
+          <div className="drawing-review-summary">
+            {['HIGH', 'MEDIUM', 'LOW', 'INFO'].map(severity => <span className={`severity-${severity.toLowerCase()}`} key={severity}><b>{review.summary.by_severity[severity] ?? 0}</b>{t(`review.severity.${severity}`)}</span>)}
+            {review.revision_diff ? <span><b>+{review.revision_diff.added_line_count}/−{review.revision_diff.removed_line_count}</b>{t('review.diffLines', { revision: text(review.revision_diff.base_revision, '—') })}</span> : null}
+          </div>
+          <ul className="drawing-review-checks">{review.checks.map((check, index) => <li className={`status-${check.status.toLowerCase()}`} key={`${check.check}-${index}`}><b>{t(`review.status.${check.status}`)}</b><span>{check.check}</span><p>{zh ? check.detail_zh : check.detail}</p></li>)}</ul>
+          {review.issues.length ? <ol className="drawing-review-issues">{review.issues.map(issue => <li key={issue.id} className={`severity-${issue.severity.toLowerCase()}`}>
+            <div><span>{issue.severity} · {issue.category}</span><code>{issue.id}</code></div>
+            <b>{zh ? issue.title_zh : issue.title}</b>
+            <p>{zh ? issue.finding_zh : issue.finding}</p>
+            <p className="drawing-review-question"><em>{t('review.question')}</em>{zh ? issue.suggested_question_zh : issue.suggested_question}</p>
+            <div className="drawing-review-evidence">{issue.evidence.map((item, index) => item.page ? <button type="button" onClick={() => selectCitation(item)} key={`${issue.id}-${index}`} title={text(readingOf(item)?.zh)}>{item.drawing_id && item.drawing_id !== detail.id ? `${t('review.otherRevision')} · ` : ''}{t('sheet')} {item.page} · {text(item.source_text, text(item.element_id))}</button> : <span key={`${issue.id}-${index}`}>{text(item.source_text, text(item.evidence_kind))}</span>)}</div>
+            {issue.rfi_draft ? <details className="drawing-rfi"><summary>{t('review.rfi')} · {issue.rfi_draft.status}</summary><pre>{issue.rfi_draft.text}</pre><button type="button" className="button secondary" onClick={() => copyDraft(issue)}>{copied === issue.id ? t('review.copied') : t('review.copy')}</button><small>{t('review.rfiBoundary')}</small></details> : null}
+            <small className="drawing-review-state">{issue.state}</small>
+          </li>)}</ol> : <p className="drawing-ask-hint">{t('review.empty')}</p>}
+        </> : null}
+      </section>
+
+      <section className="card drawing-takeoff-panel">
+        <header><div><span className="section-kicker">P3 · {t('takeoff.kicker')}</span><h3>{t('takeoff.title')}</h3></div><span className="badge medium">BQ DRAFT</span></header>
+        <div className="drawing-review-controls">
+          <button type="button" className="button" onClick={runTakeoff} disabled={computingTakeoff}>{computingTakeoff ? t('takeoff.running') : t('takeoff.run')}</button>
+          {takeoff ? <><a className="button secondary" href={`/backend/drawings/${encodeURIComponent(detail.id)}/takeoff/export?format=xlsx`}>{t('takeoff.exportXlsx')}</a><a className="button secondary" href={`/backend/drawings/${encodeURIComponent(detail.id)}/takeoff/export?format=csv`}>{t('takeoff.exportCsv')}</a></> : null}
+        </div>
+        <p className="drawing-boundary">{takeoff ? (zh ? takeoff.boundary_zh : takeoff.boundary) : t('takeoff.hint')}</p>
+        {takeoff ? <>
+          <div className="drawing-review-summary"><span className="severity-info"><b>{takeoff.summary.computed}</b>{t('takeoff.computed')}</span><span className="severity-medium"><b>{takeoff.summary.blocked}</b>{t('takeoff.blocked')}</span></div>
+          <div className="drawing-takeoff-table" role="table">
+            <div role="row" className="head"><span>{t('takeoff.item')}</span><span>{t('takeoff.description')}</span><span>{t('takeoff.unit')}</span><span>{t('takeoff.quantity')}</span></div>
+            {takeoff.lines.map(line => <div role="row" className={line.status === 'BLOCKED' ? 'blocked' : ''} key={line.item}>
+              <span>{line.item}</span>
+              <span><b>{zh ? line.description_zh : line.description}</b><small>{line.status === 'BLOCKED' ? `BLOCKED · ${text(line.blocked_reason)}` : line.formula}</small>{line.citations.length ? <span className="drawing-review-evidence">{line.citations.filter(item => item.page).slice(0, 3).map((item, index) => <button type="button" onClick={() => selectCitation(item)} key={`${line.item}-${index}`}>{t('sheet')} {item.page} · {text(item.element_id, text(item.source_text))}</button>)}</span> : null}</span>
+              <span>{line.unit}</span>
+              <span>{line.quantity === null ? '—' : line.quantity.toLocaleString(locale, { maximumFractionDigits: 3 })}</span>
+            </div>)}
+          </div>
+          {takeoff.warnings.length ? <ul className="drawing-takeoff-warnings">{takeoff.warnings.map((warning, index) => <li key={`${warning.code}-${index}`}><b>{warning.code}</b> {zh ? warning.message_zh : warning.message}</li>)}</ul> : null}
+          <p className="drawing-not-for-construction">{takeoff.label}</p>
+        </> : null}
       </section>
     </div> : null}
 

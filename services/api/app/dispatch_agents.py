@@ -136,7 +136,12 @@ async def agent_glossary(step: Step, run: Dispatch, db: Session) -> dict:
 
 # --- drawing -------------------------------------------------------------------
 
-_DRAWING_REF_RE = re.compile(r"\b(?:DWG|DRW)[-_][A-Z0-9][A-Z0-9._-]*\b", re.IGNORECASE)
+_DRAWING_REF_RE = re.compile(
+    r"\b(?:DWG|DRW)[-_][A-Z0-9][A-Z0-9._-]*\b"
+    # Title-block numbers such as PD/ECRL/C/DS/AR/RFD/ARD001/00506.
+    r"|\b[A-Z]{2,6}(?:[/_][A-Z0-9-]{1,24}){4,10}\b",
+    re.IGNORECASE,
+)
 
 
 async def agent_drawing(step: Step, run: Dispatch, db: Session) -> dict:
@@ -145,10 +150,12 @@ async def agent_drawing(step: Step, run: Dispatch, db: Session) -> dict:
     text = f"{step.query} {run.payload.message}"
     scoped = _scoped_documents(run.principal)
     wanted = {m.upper() for m in _DRAWING_REF_RE.findall(text)}
+    wanted |= {m.replace("_", "/") for m in wanted}
     document = None
     if wanted:
         for doc in db.scalars(scoped.order_by(DrawingDocument.created_at.desc()).limit(200)):
-            if doc.id.upper() in wanted or (doc.drawing_number or "").upper() in wanted:
+            number = (doc.drawing_number or "").upper()
+            if doc.id.upper() in wanted or number in wanted or number.replace("/", "_") in wanted:
                 document = doc
                 break
     if document is None:

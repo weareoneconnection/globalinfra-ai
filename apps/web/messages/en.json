@@ -557,7 +557,14 @@
     "generating": "Generating…", "generate": "Generate 3D + IFC",
     "draftVersion": "Draft model version", "download": "Download",
     "contentAddressed": "Content-addressed artifact", "validation": "Validation receipt",
-    "notForConstruction": "AI_GENERATED_DRAFT · NOT_FOR_CONSTRUCTION · Engineer review and model validation required before publication."
+    "notForConstruction": "AI_GENERATED_DRAFT · NOT_FOR_CONSTRUCTION · Engineer review and model validation required before publication.",
+    "reading": {"original": "Original", "chinese": "Chinese term reading", "nativeReviewHint": "Some words are not in the governed glossary or drawing lexicon; they are shown verbatim and need native-speaker review."},
+    "confirmAs": "Confirm as (name or value)",
+    "confirmAsHint": "Name geometry as it appears on the drawing, e.g. TRANSFORMER T1, STORE ROOM, or a schedule code such as FD1 for an opening. Your name and time are recorded.",
+    "confirmElement": "Confirm element",
+    "reconfirmElement": "Re-confirm element",
+    "review": {"kicker": "Drawing review", "title": "Drawing review (issue list)", "run": "Run review", "running": "Checking…", "hint": "Deterministic checks of title block, dimension strings, schedules, levels and stated notes against confirmed geometry. Issues are drafts for an engineer; nothing is claimed as code compliance.", "compareTo": "Compare with revision", "noCompare": "No comparison", "noRevisions": "No other upload with this drawing number", "revision": "Rev", "diffLines": "lines vs rev {revision}", "otherRevision": "Other revision", "question": "Suggested question: ", "rfi": "RFI draft", "copy": "Copy draft", "copied": "Copied", "rfiBoundary": "Draft only. GlobalInfra never sends RFIs; a person must approve and send it through document control.", "empty": "No issue was found by the deterministic checks.", "severity": {"HIGH": "High", "MEDIUM": "Medium", "LOW": "Low", "INFO": "Info"}, "status": {"PASSED": "Passed", "ISSUES": "Issues", "BLOCKED": "Blocked", "NOT_APPLICABLE": "N/A"}},
+    "takeoff": {"kicker": "Quantity takeoff", "title": "Quantity takeoff (BQ draft)", "run": "Compute quantities", "running": "Computing…", "hint": "Floor area, wall length, masonry volume, plaster and door/window counts from confirmed geometry and parameters only. Lines with unconfirmed inputs are blocked, never estimated.", "exportXlsx": "Export XLSX", "exportCsv": "Export CSV", "computed": "computed", "blocked": "blocked", "item": "Item", "description": "Description", "unit": "Unit", "quantity": "Quantity"}
   },
   "DataIngestion": {
     "eyebrow": "UNIFIED DATA INGESTION · PHASE 10.1",

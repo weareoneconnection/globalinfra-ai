@@ -51,6 +51,7 @@ from .agent_org.api import router as agent_org_router
 from .field_media import router as field_media_router
 from .drawings import router as drawings_router
 from .drawing_models_api import router as drawing_models_router
+from .drawing_review_api import router as drawing_review_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -87,6 +88,7 @@ app.include_router(agent_org_router)
 app.include_router(field_media_router)
 app.include_router(drawings_router)
 app.include_router(drawing_models_router)
+app.include_router(drawing_review_router)
 
 @app.get('/health')
 def health(): return {"status":"ok","service":"globalinfra-api","version":"6.1.0","product_version":"V6.1","architecture":"governed-evidence-action","deployment_profile":settings.deployment_profile}

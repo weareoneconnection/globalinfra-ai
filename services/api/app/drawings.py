@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .config import settings
 from .database import get_db
+from .drawing_lexicon import reading_for_element
+from .drawing_outlines import stitched_outlines
 from .ingestion import record_ingestion_receipt, receipt_payload
 from .llm import LLMError, generate_vision, is_llm_configured
 from .models import (
@@ -47,6 +50,7 @@ MAX_DOCUMENT_WORDS = 1_000_000
 MAX_DOCUMENT_VECTOR_PRIMITIVES = 1_000_000
 MAX_EXTRACTED_LINE_CHARS = 20_000
 MAX_DOCUMENT_TEXT_CHARS = 5_000_000
+logger = logging.getLogger(__name__)
 MAX_ANALYSIS_ELEMENTS = 10_000
 MAX_PREVIEW_DIMENSION = 3_000
 MAX_PREVIEW_PIXELS = 9_000_000
@@ -329,6 +333,77 @@ def _normalize_bbox(box: tuple[float, float, float, float], width: float, height
             round(max(0.0, min(1.0, box[3] / height)), 6)]
 
 
+def _bbox_iou(first: list[float], second: list[float]) -> float:
+    width = min(first[2], second[2]) - max(first[0], second[0])
+    height = min(first[3], second[3]) - max(first[1], second[1])
+    if width <= 0 or height <= 0:
+        return 0.0
+    overlap = width * height
+    union = (
+        (first[2] - first[0]) * (first[3] - first[1])
+        + (second[2] - second[0]) * (second[3] - second[1]) - overlap
+    )
+    return overlap / union if union > 0 else 0.0
+
+
+def _stitched_candidates(
+    drawings: list[dict], label_boxes: list[tuple[str, tuple[float, float, float, float]]],
+    width: float, height: float, page_number: int, existing: list[dict],
+) -> list[dict]:
+    """Room outlines stitched from loose wall lines, as unconfirmed candidates."""
+    try:
+        outlines = stitched_outlines(drawings, label_boxes, width, height)
+    except Exception:  # pragma: no cover - stitching is best-effort and must not break parsing
+        logger.exception("Outline stitching failed on page %s", page_number)
+        return []
+    footprints = [
+        item["bbox"] for item in existing
+        if item.get("properties", {}).get("geometry_type") in {"RECTANGLE_FOOTPRINT", "POLYGON_FOOTPRINT"}
+    ]
+    candidates = []
+    for number, outline in enumerate(outlines, start=1):
+        bbox = _normalize_bbox(outline["box"], width, height)
+        if any(_bbox_iou(bbox, other) >= 0.95 for other in footprints):
+            continue  # already offered as a closed-path candidate
+        label = outline["labels"][0]
+        points = outline["points"]
+        candidates.append({
+            "type": "SPACE",
+            "label": "stitched outline candidate",
+            "value": f"Stitched outline P{page_number}-{number}: {label}"[:240],
+            "unit": None,
+            "page": page_number,
+            "bbox": bbox,
+            "confidence": 0.6,
+            "method": "PDF_VECTOR_GEOMETRY",
+            "state": "INFERRED",
+            "properties": {
+                "source_text": (
+                    f"Outline stitched from separate PDF wall lines around label '{label}'; "
+                    f"{outline['inferred_boundary_edges']} of {outline['boundary_edges']} boundary edges "
+                    "are inferred closures (openings, column gaps) - requires human confirmation"
+                )[:500],
+                "geometry_type": "POLYGON_FOOTPRINT",
+                "outline": [[round(x / width, 6), round(y / height, 6)] for x, y in points],
+                "outline_points": [[round(x, 6), round(y, 6)] for x, y in points],
+                "source_area_points2": round(outline["area_points2"], 6),
+                "semantic_boundary": "CANDIDATE_NOT_CONFIRMED",
+                "stitch": {
+                    "method": "WALL_LAYER_FACE_STITCH",
+                    "labels": outline["labels"],
+                    "label_bboxes": [
+                        _normalize_bbox(box, width, height) for box in outline["label_boxes"]
+                    ],
+                    "wall_layer": outline["wall_layer"],
+                    "boundary_edges": outline["boundary_edges"],
+                    "inferred_boundary_edges": outline["inferred_boundary_edges"],
+                    "warnings": outline["warnings"],
+                },
+            },
+        })
+    return candidates
+
+
 def _parse_pdf(content: bytes) -> list[ParsedPage]:
     try:
         import fitz  # type: ignore
@@ -365,6 +440,7 @@ def _parse_pdf(content: bytes) -> list[ParsedPage]:
             for word in words:
                 groups.setdefault((int(word[5]), int(word[6])), []).append(word)
             lines: list[ParsedLine] = []
+            label_boxes: list[tuple[str, tuple[float, float, float, float]]] = []
             for grouped in groups.values():
                 grouped.sort(key=lambda item: item[0])
                 parts = [str(item[4]) for item in grouped]
@@ -384,6 +460,7 @@ def _parse_pdf(content: bytes) -> list[ParsedPage]:
                     max(float(item[3]) for item in grouped),
                 )
                 lines.append(ParsedLine(index + 1, line_text, _normalize_bbox(box, width, height)))
+                label_boxes.append((line_text, box))
             geometry: list[dict] = []
             boundary_candidates: list[dict] = []
             try:
@@ -557,6 +634,13 @@ def _parse_pdf(content: bytes) -> list[ParsedPage]:
                     if total_geometry > MAX_ANALYSIS_ELEMENTS:
                         raise HTTPException(422, "Drawing exceeds the 10,000-element analysis safety limit")
                     geometry.append(boundary)
+                for stitched in _stitched_candidates(
+                    drawings, label_boxes, width, height, index + 1, geometry
+                ):
+                    total_geometry += 1
+                    if total_geometry > MAX_ANALYSIS_ELEMENTS:
+                        raise HTTPException(422, "Drawing exceeds the 10,000-element analysis safety limit")
+                    geometry.append(stitched)
             except HTTPException:
                 raise
             except Exception:
@@ -1112,6 +1196,12 @@ def _detail(db: Session, document: DrawingDocument) -> dict:
                 "drawing_id": document.id, "source_sha256": document.sha256,
                 "page": sheet_by_id[row.sheet_id].page_number, "bbox": row.bbox,
                 "source_text": row.properties.get("source_text", row.value),
+                # Original-language text stays the evidence; the Chinese
+                # reading is a governed term gloss shown beside it.
+                "reading": reading_for_element(
+                    row.element_type, row.extraction_method,
+                    str(row.properties.get("source_text", row.value) or ""),
+                ),
             },
         } for row in elements],
         "analysis": None if not analysis else {
@@ -1335,6 +1425,89 @@ def drawing_preview(
                     headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
+_REVIEW_QUESTION = re.compile(
+    r"图纸会审|会审|审图|图纸审查|一致性检查|\bRFI\b|drawing\s+review|review\s+(?:the\s+|this\s+)?drawing"
+    r"|check\s+(?:the\s+|this\s+)?drawing|consistency\s+check|semakan\s+lukisan",
+    re.I,
+)
+_TAKEOFF_QUESTION = re.compile(
+    r"工程量|算量|砌体|抹灰|墙长|墙体长度|\btake-?off\b|\bquantit(?:y|ies)\b(?!.*(?:door|window))|\bB\.?O?Q\b"
+    r"|bill\s+of\s+quantities|masonry|plaster(?:ing)?\b|wall\s+length|senarai\s+kuantiti",
+    re.I,
+)
+
+
+def _ask_review(db: Session, document: DrawingDocument, principal: Principal, chinese: bool) -> dict:
+    from .drawing_review_api import build_review
+
+    result = build_review(db, document, principal, include_rfi_drafts=False)
+    issues = result["issues"]
+    counts = result["summary"]["by_severity"]
+    top = issues[:5]
+    if chinese:
+        listing = "；".join(f"{index}. [{item['severity']}] {item['title_zh']}" for index, item in enumerate(top, start=1))
+        answer = (
+            f"图纸会审草稿：共 {len(issues)} 条待确认问题（高 {counts['HIGH']} / 中 {counts['MEDIUM']} / 低 {counts['LOW']}）。"
+            + (f"主要问题：{listing}。" if listing else "未发现确定性检查可识别的问题。")
+            + "均为 DRAFT_REQUIRES_ENGINEER_REVIEW 草稿，仅对照图纸自身说明与尺寸检查，不构成规范符合性结论。"
+        )
+    else:
+        listing = "; ".join(f"{index}. [{item['severity']}] {item['title']}" for index, item in enumerate(top, start=1))
+        answer = (
+            f"Drawing review draft: {len(issues)} issue(s) to confirm (high {counts['HIGH']} / medium {counts['MEDIUM']} / low {counts['LOW']}). "
+            + (f"Top issues: {listing}. " if listing else "No issue was found by the deterministic checks. ")
+            + "All are DRAFT_REQUIRES_ENGINEER_REVIEW, checked against the drawing's own notes and dimensions, not code compliance."
+        )
+    citations = [
+        {**citation, "issue_id": item["id"]}
+        for item in top for citation in item["evidence"][:2] if citation.get("page")
+    ]
+    return {
+        "answer": answer, "grounded": bool(citations) or not issues,
+        "facts": [{"id": item["id"], "type": "REVIEW_ISSUE", "label": item["category"],
+                   "value": item["title_zh" if chinese else "title"], "confidence": None} for item in top],
+        "citations": citations, "review": {"summary": result["summary"], "review_fingerprint": result["review_fingerprint"]},
+        "boundary": result["boundary_zh" if chinese else "boundary"],
+    }
+
+
+def _ask_takeoff(db: Session, document: DrawingDocument, chinese: bool) -> dict:
+    from .drawing_review_api import build_takeoff
+
+    result = build_takeoff(db, document)
+    computed = [line for line in result["lines"] if line["status"] == "COMPUTED"]
+    blocked = [line for line in result["lines"] if line["status"] == "BLOCKED"]
+    reasons = sorted({line["blocked_reason"] for line in blocked if line["blocked_reason"]})
+    shown = [line for line in computed if not line["item"].startswith("B.") or line["item"] == "B.T"][:6]
+    if chinese:
+        listing = "；".join(
+            f"{line['item']} {line['description_zh']} {line['quantity']} {line['unit']}" for line in shown
+        )
+        answer = (
+            f"工程量草稿：已计算 {len(computed)} 项，阻塞 {len(blocked)} 项。"
+            + (f"{listing}。" if listing else "")
+            + (f"阻塞原因：{'、'.join(reasons)}（未确认的输入不做估算）。" if reasons else "")
+        )
+    else:
+        listing = "; ".join(f"{line['item']} {line['description']} {line['quantity']} {line['unit']}" for line in shown)
+        answer = (
+            f"Quantity takeoff draft: {len(computed)} line(s) computed, {len(blocked)} blocked. "
+            + (f"{listing}. " if listing else "")
+            + (f"Blocked because: {', '.join(reasons)} (unconfirmed inputs are not estimated)." if reasons else "")
+        )
+    citations = [
+        {**citation, "takeoff_item": line["item"]}
+        for line in shown for citation in line["citations"][:2] if citation.get("page")
+    ]
+    return {
+        "answer": answer, "grounded": bool(computed),
+        "facts": [{"id": line["item"], "type": "TAKEOFF_LINE", "label": line["description"],
+                   "value": f"{line['quantity']} {line['unit']}", "confidence": None} for line in shown],
+        "citations": citations, "takeoff": {"summary": result["summary"], "confirmed_inputs": result["confirmed_inputs"]},
+        "boundary": result["boundary_zh" if chinese else "boundary"],
+    }
+
+
 @router.post("/{drawing_id}/ask")
 def ask_drawing(
     drawing_id: str, payload: AskDrawingRequest,
@@ -1344,6 +1517,11 @@ def ask_drawing(
     detail = _detail(db, document)
     question_lower = payload.question.lower()
     chinese = bool(re.search(r"[\u4e00-\u9fff]", payload.question))
+
+    if _REVIEW_QUESTION.search(payload.question):
+        return _ask_review(db, document, principal, chinese)
+    if _TAKEOFF_QUESTION.search(payload.question):
+        return _ask_takeoff(db, document, chinese)
 
     if re.search(
         r"建筑面积|总面积|占地面积|轮廓面积|面积(?:是|有|为|多少|计算)"
@@ -1616,7 +1794,15 @@ def ask_drawing(
         return {"answer": answer,
                 "grounded": False, "facts": [], "citations": [],
                 "boundary": "The assistant does not infer missing drawing facts."}
-    answer = "; ".join(f'{item["label"]}: {item["value"]}' for item in facts)
+    def bilingual(item: dict) -> str:
+        reading = item["evidence"].get("reading") or {}
+        gloss = str(reading.get("zh") or "")
+        if chinese and gloss and gloss != str(item["value"]) and reading.get("status") != "IDENTIFIER":
+            flag = "，含待母语复核术语" if reading.get("status") == "NATIVE_REVIEW_REQUIRED" else ""
+            return f'{item["label"]}: {item["value"]}（中文术语释读：{gloss}{flag}）'
+        return f'{item["label"]}: {item["value"]}'
+
+    answer = "; ".join(bilingual(item) for item in facts)
     return {"answer": answer, "grounded": True,
             "facts": [{"id": item["id"], "type": item["type"], "label": item["label"],
                        "value": item["value"], "confidence": item["confidence"]} for item in facts],

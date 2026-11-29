@@ -557,7 +557,14 @@
     "generating": "生成中…", "generate": "生成 3D + IFC",
     "draftVersion": "草模版本", "download": "下载",
     "contentAddressed": "内容寻址产物", "validation": "校验回执",
-    "notForConstruction": "AI_GENERATED_DRAFT · 不得用于施工 · 发布前必须由工程师复核并完成模型校验。"
+    "notForConstruction": "AI_GENERATED_DRAFT · 不得用于施工 · 发布前必须由工程师复核并完成模型校验。",
+    "reading": {"original": "原文", "chinese": "中文术语释读", "nativeReviewHint": "部分词不在受治理术语库或图纸词典中，按原文显示，需母语人员复核。"},
+    "confirmAs": "确认为（名称或数值）",
+    "confirmAsHint": "按图面命名几何，例如 TRANSFORMER T1、STORE ROOM；洞口请用门窗表编号（如 FD1）。确认人和时间会被记录。",
+    "confirmElement": "确认该构件",
+    "reconfirmElement": "重新确认",
+    "review": {"kicker": "图纸会审", "title": "图纸会审（问题清单）", "run": "开始会审", "running": "检查中…", "hint": "对图签、尺寸串、门窗/房间表、标高和文字说明做确定性检查，并对照已确认几何。问题均为待工程师确认的草稿，不构成规范符合性结论。", "compareTo": "对比版次", "noCompare": "不对比", "noRevisions": "没有同图号的其他上传", "revision": "版次", "diffLines": "行（对比 {revision} 版）", "otherRevision": "对比版", "question": "建议提问：", "rfi": "RFI 草稿", "copy": "复制草稿", "copied": "已复制", "rfiBoundary": "仅为草稿。GlobalInfra 不会发送 RFI，须由人员审批后经文控渠道发出。", "empty": "确定性检查未发现问题。", "severity": {"HIGH": "高", "MEDIUM": "中", "LOW": "低", "INFO": "提示"}, "status": {"PASSED": "通过", "ISSUES": "有问题", "BLOCKED": "阻塞", "NOT_APPLICABLE": "不适用"}},
+    "takeoff": {"kicker": "工程量计算", "title": "工程量计算（BQ 草稿）", "run": "计算工程量", "running": "计算中…", "hint": "仅依据已确认几何与参数计算楼地面面积、墙长、砌体体积、抹灰面积和门窗数量；输入未确认的条目标为阻塞，绝不估算。", "exportXlsx": "导出 XLSX", "exportCsv": "导出 CSV", "computed": "已计算", "blocked": "阻塞", "item": "项目", "description": "名称", "unit": "单位", "quantity": "数量"}
   },
   "DataIngestion": {
     "eyebrow": "统一数据接入控制面 · 阶段 10.1",
