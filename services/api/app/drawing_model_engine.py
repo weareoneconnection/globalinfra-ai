@@ -291,9 +291,10 @@ def _normalise_elements(
         elif element_type == "SPACE":
             width = bbox_width
             depth = bbox_depth
-            # A thin plate makes the reviewed footprint visible without
-            # pretending that a slab thickness was present in the drawing.
-            height = 0.02
+            # A reviewed room footprint becomes a space volume extruded to the
+            # confirmed storey height (an IfcSpace is a volume, not a slab).  It
+            # stays draft geometry: no slab, ceiling or finish is inferred.
+            height = float(_element_property(raw, "height_m") or storey_height)
         else:  # EQUIPMENT
             width = bbox_width
             depth = bbox_depth

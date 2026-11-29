@@ -207,3 +207,15 @@ def test_generation_fails_closed_when_required_evidence_is_missing(mutation, mes
             elements=elements,
             parameters=parameters,
         )
+
+
+def test_confirmed_space_footprint_is_extruded_to_storey_height():
+    payload = json.loads(generate().gltf)
+    spaces = [node for node in payload["nodes"] if node["extras"]["element_type"] == "SPACE"]
+
+    assert spaces
+    for node in spaces:
+        # Space volume spans floor to the confirmed 3.6 m storey height.
+        assert node["scale"][1] == pytest.approx(3.6)
+        assert node["translation"][1] == pytest.approx(1.8)
+        assert node["extras"]["construction_status"] == "NOT_FOR_CONSTRUCTION"
